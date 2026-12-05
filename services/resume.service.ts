@@ -1,5 +1,6 @@
 import "server-only";
 
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { MAX_FILE_SIZE } from "@/lib/utils/constants";
 import { logger } from "@/lib/utils/logger";
@@ -91,6 +92,7 @@ export async function upsertResume(input: CreateResumeInput) {
         mimeType: input.mimeType,
         pageCount: input.pageCount,
         rawText: input.rawText,
+        interviewBrief: Prisma.DbNull,
         uploadedAt: new Date(),
       },
     });

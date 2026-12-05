@@ -32,14 +32,20 @@ function compactText(value: unknown): string | undefined {
   return normalized && normalized.length <= 120 ? normalized : undefined;
 }
 
-/** Pilot producer stores the explicit organization on the persisted voice plan. */
-export function readReportOrganizationScope(questions: unknown): ReportOrganizationScope | undefined {
+/** Preparation stores the canonical organization. Older pilot rows carry it in their voice plan. */
+export function readReportOrganizationScope(
+  questions: unknown,
+  preparation?: { organizationProfile: unknown; preparationPlan: unknown },
+): ReportOrganizationScope | undefined {
   const plan = record(record(questions)?.voicePlan);
-  const organizationProfile = parseOrganizationProfile(plan?.organizationProfile);
+  const organizationProfile = parseOrganizationProfile(preparation?.organizationProfile) ?? parseOrganizationProfile(plan?.organizationProfile);
+  const strategy = record(record(preparation?.preparationPlan)?.strategy);
+  const policyVersion = strategy?.policyVersion;
   return organizationProfile ? {
     organizationProfile,
-    strategyVersion: compactText(plan?.strategyVersion),
-    experienceBand: compactText(plan?.experienceBand),
+    strategyVersion: typeof policyVersion === "number" && Number.isSafeInteger(policyVersion) && policyVersion > 0
+      ? String(policyVersion) : compactText(plan?.strategyVersion),
+    experienceBand: compactText(record(strategy?.experience)?.band) ?? compactText(plan?.experienceBand),
   } : undefined;
 }
 

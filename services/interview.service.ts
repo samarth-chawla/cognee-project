@@ -1,32 +1,24 @@
+import { createHash } from "node:crypto";
 import { prisma } from "@/lib/db/prisma";
-import { Difficulty, InterviewStatus } from "@prisma/client";
+import { InterviewStatus, type Prisma } from "@prisma/client";
 import { ActiveInterviewError } from "@/lib/errors/ActiveInterviewError";
 import { getLimits, getUsageWindowBounds } from "@/lib/config/limits";
+import { planInterviewStrategy } from "@/lib/interview/strategy";
+import { VOICE_SESSION_DURATION_MS } from "@/lib/interview/voice-clock";
+import type { StartInterviewInput } from "@/lib/validations/interview-setup";
 
-export interface CreateInterviewParams {
-  userId: string;
-  company?: string;
-  companyType?: string;
-  customCompanyName?: string;
-  role?: string;
-  interviewType?: string;
-  difficulty?: Difficulty;
-  jobDescription?: string;
-  forceNew?: boolean;
+function getComprehensiveQuestionBudget(): number {
+  const count = Number(process.env.COMPREHENSIVE_INTERVIEW_QUESTION_BUDGET);
+  // The hybrid contract has one scored opening and 1–19 additional slots.
+  if (process.env.ENABLE_COMPREHENSIVE_INTERVIEW_SETUP !== "true" || !Number.isInteger(count) || count < 2 || count > 20) {
+    throw new Error("COMPREHENSIVE_SETUP_UNAVAILABLE");
+  }
+  return count;
 }
 
-export async function createInterviewSession(params: CreateInterviewParams) {
-  const {
-    userId,
-    company,
-    companyType,
-    customCompanyName,
-    role,
-    interviewType,
-    difficulty,
-    jobDescription,
-    forceNew = false,
-  } = params;
+export async function createInterviewSession(params: StartInterviewInput & { userId: string }) {
+  const input = params.mode === "comprehensive" ? { ...params, questionBudget: getComprehensiveQuestionBudget() } : params;
+  const { userId, role, jobDescription } = input;
 
   const userProfile = await prisma.userProfile.findUnique({
     where: { userId },
@@ -111,10 +103,12 @@ export async function createInterviewSession(params: CreateInterviewParams) {
     let jobDescriptionId: string | undefined;
 
     if (jobDescription) {
-      const companyName =
-        company === "Other" && customCompanyName?.trim()
-          ? customCompanyName.trim()
-          : company ?? "";
+      let companyName = "";
+      if (input.mode !== "comprehensive") {
+        companyName = input.company === "Other" && input.customCompanyName?.trim()
+          ? input.customCompanyName.trim()
+          : input.company ?? "";
+      }
 
       const createdJd = await tx.jobDescription.create({
         data: {
@@ -128,24 +122,52 @@ export async function createInterviewSession(params: CreateInterviewParams) {
       jobDescriptionId = createdJd.id;
     }
 
+    const baseInterview = { userId, resumeId: latestResume.id, jobDescriptionId, status: InterviewStatus.GENERATING };
+
+    if (input.mode === "comprehensive") {
+      const professionalExperienceMonths = input.professionalExperienceMonths ?? userProfile.professionalExperienceMonths;
+      const strategy = planInterviewStrategy({
+        organizationProfile: input.organizationProfile,
+        role: input.role,
+        questionBudget: input.questionBudget,
+        professionalExperienceMonths,
+        legacyExperience: userProfile.experience,
+      });
+      const preparationPlan = JSON.parse(JSON.stringify({
+        durationSeconds: VOICE_SESSION_DURATION_MS / 1000,
+        questionBudget: input.questionBudget,
+        professionalExperienceMonths,
+        resumeTextFingerprint: createHash("sha256").update(latestResume.rawText).digest("hex"),
+        strategy,
+      })) as Prisma.InputJsonObject;
+
+      return tx.interview.create({
+        data: {
+          ...baseInterview,
+          role: strategy.role,
+          difficulty: strategy.experience.difficulty.preferred,
+          organizationProfile: input.organizationProfile,
+          preparationVersion: 1,
+          preparationPlan,
+        },
+      });
+    }
+
+    const { company, companyType, customCompanyName, interviewType, difficulty } = input;
     if (!role || !interviewType || !difficulty || !company) {
       throw new Error("INTERVIEW_CONFIG_INCOMPLETE");
     }
 
-    // Always create a fresh interview — stale ones were aborted above.
     return tx.interview.create({
       data: {
-        userId,
-        resumeId: latestResume.id,
-        ...(jobDescriptionId ? { jobDescriptionId } : {}),
-        company: company === "Other" ? "Other" : company,
+        ...baseInterview,
+        company,
         companyType: company === "Other" ? companyType?.trim() || null : null,
         customCompanyName:
           company === "Other" ? customCompanyName?.trim() || null : null,
         role,
         interviewType,
         difficulty,
-        status: "GENERATING",
       },
     });
   });

@@ -28,6 +28,12 @@ enum Difficulty {
   HARD
 }
 
+enum OrganizationProfile {
+  STARTUP
+  MID_SCALE
+  MNC
+}
+
 model User {
   id              String              @id @default(cuid())
   clerkId         String              @unique
@@ -52,6 +58,8 @@ model UserProfile {
   userId                 String        @unique
   user                   User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   experience             String?
+  professionalExperienceMonths Int?
+  preferredOrganizationProfile OrganizationProfile?
   githubUrl              String?
   linkedinUrl            String?
   targetRole             String?
@@ -76,6 +84,7 @@ model Resume {
   mimeType         String
   pageCount        Int
   rawText          String
+  interviewBrief   Json?
   uploadedAt       DateTime    @default(now())
   interviews       Interview[]
 
@@ -116,6 +125,9 @@ model Interview {
   role             String
   interviewType    String?
   difficulty       Difficulty?
+  organizationProfile OrganizationProfile?
+  preparationVersion Int?
+  preparationPlan    Json?
   status           InterviewStatus @default(PENDING)
   startedAt        DateTime?
   voiceStartedAt   DateTime?

@@ -57,21 +57,25 @@ export async function POST(req: NextRequest) {
       },
     });
 
-  } catch (error: any) {
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (message === "COMPREHENSIVE_PREPARATION_UNAVAILABLE") {
+      return NextResponse.json({ success: false, error: "Comprehensive interview preparation is not available" }, { status: 409 });
+    }
     console.error("[INTERVIEW_GENERATE_ERROR]", error);
-    if (error.message === "Interview not found") {
+    if (message === "Interview not found") {
       return NextResponse.json(
         { success: false, error: "Interview not found" },
         { status: 404 }
       );
     }
-    if (error.message === "CONCURRENT_GENERATION") {
+    if (message === "CONCURRENT_GENERATION") {
       return NextResponse.json(
         { success: false, error: "Interview generation is already in progress" },
         { status: 409 }
       );
     }
-    if (error.message === "Unauthorized") {
+    if (message === "Unauthorized") {
       return NextResponse.json(
         { success: false, error: "Unauthorized" },
         { status: 403 }

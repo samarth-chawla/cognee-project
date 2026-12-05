@@ -127,6 +127,10 @@ export async function GET(
         company: interview.customCompanyName ?? interview.company ?? "",
         difficulty: interview.difficulty,
         interviewType: interview.interviewType,
+        ...(interview.preparationVersion != null && {
+          organizationProfile: interview.organizationProfile,
+          preparationVersion: interview.preparationVersion,
+        }),
         createdAt: interview.createdAt.toISOString(),
         startedAt: interview.startedAt?.toISOString() ?? null,
         ...(isVoiceSessionClockEnabled() && { voiceClock: voiceClockSnapshot(interview, new Date()) }),

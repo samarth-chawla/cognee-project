@@ -1,7 +1,10 @@
 import { z } from "zod";
+import { organizationProfileSchema, professionalExperienceMonthsSchema } from "./interview-setup";
 
 export const profileUpdateSchema = z.object({
   experience: z.string().min(1).optional(),
+  professionalExperienceMonths: professionalExperienceMonthsSchema.nullable().optional(),
+  preferredOrganizationProfile: organizationProfileSchema.nullable().optional(),
   githubUrl: z.string().url("Invalid GitHub URL").optional().or(z.literal("")),
   linkedinUrl: z.string().url("Invalid LinkedIn URL").optional().or(z.literal("")),
   targetRole: z.string().min(1).optional(),

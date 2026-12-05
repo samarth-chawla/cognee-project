@@ -26,7 +26,7 @@ export interface AppUserState {
 const appUserSelect = {
   id: true,
   clerkId: true,
-  profile: { select: { experience: true, targetRole: true } },
+  profile: { select: { experience: true, professionalExperienceMonths: true, targetRole: true } },
   _count: { select: { resumes: true } },
 } as const;
 
@@ -37,11 +37,11 @@ const appUserSelect = {
  * enforces. An empty profile row alone does not count.
  */
 function isOnboardingComplete(user: {
-  profile: { experience: string | null; targetRole: string | null } | null;
+  profile: { experience: string | null; professionalExperienceMonths: number | null; targetRole: string | null } | null;
   _count: { resumes: number };
 }): boolean {
   return Boolean(
-    user.profile?.experience?.trim() &&
+    (user.profile?.professionalExperienceMonths != null || user.profile?.experience?.trim()) &&
       user.profile?.targetRole?.trim() &&
       user._count.resumes > 0,
   );

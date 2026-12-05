@@ -42,6 +42,8 @@ export async function getPendingReportInterview(
           company: true,
           customCompanyName: true,
           questions: true,
+          organizationProfile: true,
+          preparationPlan: true,
           status: true,
           createdAt: true,
         }
@@ -59,7 +61,7 @@ export async function getPendingReportInterview(
     customCompanyName: interview.customCompanyName,
     status: interview.status,
     createdAt: interview.createdAt.toISOString(),
-    organizationProfile: readReportOrganizationScope(interview.questions)?.organizationProfile,
+    organizationProfile: readReportOrganizationScope(interview.questions, interview)?.organizationProfile,
   };
 }
 
@@ -115,7 +117,7 @@ function prismaReportToReport(report: ReportWithContext, userId: string): Report
           difficulty: interview.difficulty,
           startedAt: interview.startedAt ? interview.startedAt.toISOString() : null,
           endedAt: interview.endedAt ? interview.endedAt.toISOString() : null,
-          ...readReportOrganizationScope(interview.questions),
+          ...readReportOrganizationScope(interview.questions, interview),
         }
       : undefined,
     evaluation: {
@@ -153,6 +155,8 @@ const INTERVIEW_SELECT = {
   startedAt: true,
   endedAt: true,
   questions: true,
+  organizationProfile: true,
+  preparationPlan: true,
 } as const;
 
 export async function listReports(userId: string, memoryResetAt: Date | null = null): Promise<Report[]> {

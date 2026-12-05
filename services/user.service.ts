@@ -12,6 +12,7 @@ export async function getFullProfile(userId: string) {
       resumes: {
         orderBy: { uploadedAt: "desc" },
         take: 1,
+        omit: { interviewBrief: true },
       },
       jobDescriptions: {
         orderBy: { uploadedAt: "desc" },
@@ -23,29 +24,29 @@ export async function getFullProfile(userId: string) {
 }
 
 export async function upsertProfile(userId: string, input: OnboardingInput) {
+  const legacy = input.experience !== undefined && input.professionalExperienceMonths === undefined;
+  const preferences = {
+    experience: input.experience,
+    professionalExperienceMonths: input.professionalExperienceMonths,
+    preferredOrganizationProfile: input.preferredOrganizationProfile,
+    githubUrl: input.githubUrl || null,
+    linkedinUrl: input.linkedinUrl || null,
+    targetRole: input.targetRole,
+    preferredInterviewMode: input.preferredInterviewMode,
+    preferredDifficulty: input.preferredDifficulty ?? (legacy ? "MEDIUM" : undefined),
+    targetCompanies: input.targetCompanies ?? (legacy ? [] : undefined),
+    interviewTypes: input.interviewTypes ?? (legacy ? [] : undefined),
+  } as const;
+
   return prisma.userProfile.upsert({
     where: { userId },
     create: {
       userId,
-      experience: input.experience,
-      githubUrl: input.githubUrl || null,
-      linkedinUrl: input.linkedinUrl || null,
-      targetRole: input.targetRole,
-      preferredInterviewMode: input.preferredInterviewMode,
-      preferredDifficulty: input.preferredDifficulty,
-      targetCompanies: input.targetCompanies,
-      interviewTypes: input.interviewTypes,
+      ...preferences,
+      targetCompanies: preferences.targetCompanies ?? [],
+      interviewTypes: preferences.interviewTypes ?? [],
     },
-    update: {
-      experience: input.experience,
-      githubUrl: input.githubUrl || null,
-      linkedinUrl: input.linkedinUrl || null,
-      targetRole: input.targetRole,
-      preferredInterviewMode: input.preferredInterviewMode,
-      preferredDifficulty: input.preferredDifficulty,
-      targetCompanies: input.targetCompanies,
-      interviewTypes: input.interviewTypes,
-    },
+    update: preferences,
   });
 }
 

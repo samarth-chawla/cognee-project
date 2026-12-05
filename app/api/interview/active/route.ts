@@ -46,12 +46,13 @@ export async function GET(request: Request) {
         status: { in: ACTIVE_STATUSES },
       },
       orderBy: { createdAt: "desc" },
-      select: { id: true, status: true, questions: true },
+      select: { id: true, status: true, questions: true, organizationProfile: true, preparationVersion: true },
     });
 
     if (active && clientId) {
-      const parsedQuestions = active.questions as any;
-      const activeClientId = parsedQuestions?.activeClientId;
+      const questions = active.questions;
+      const activeClientId = questions && typeof questions === "object" && "activeClientId" in questions
+        ? questions.activeClientId : null;
       // If there is an activeClientId and it doesn't match the caller, this device was taken over
       if (activeClientId && activeClientId !== clientId) {
         return NextResponse.json({
@@ -64,7 +65,14 @@ export async function GET(request: Request) {
     return NextResponse.json({
       success: true,
       data: active
-        ? { interviewId: active.id, status: active.status }
+        ? {
+            interviewId: active.id,
+            status: active.status,
+            ...(active.preparationVersion != null && {
+              organizationProfile: active.organizationProfile,
+              preparationVersion: active.preparationVersion,
+            }),
+          }
         : null,
     });
   } catch (error) {

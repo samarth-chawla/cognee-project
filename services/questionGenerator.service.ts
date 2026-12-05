@@ -143,6 +143,11 @@ export async function processInterviewGeneration(params: {
     throw new Error("Unauthorized");
   }
 
+  // The comprehensive producer is introduced in Phase 3. Keep its rows out of legacy generation.
+  if (interview.preparationVersion != null) {
+    throw new Error("COMPREHENSIVE_PREPARATION_UNAVAILABLE");
+  }
+
   const existingQuestions = extractStoredQuestions(interview.questions);
   if (interview.status === InterviewStatus.READY && existingQuestions?.length) {
     const questions = existingQuestions.map((question) =>
@@ -171,7 +176,7 @@ export async function processInterviewGeneration(params: {
 
     if (interview.status === InterviewStatus.FAILED) {
       const updateResult = await prisma.interview.updateMany({
-        where: { id: interview.id, status: InterviewStatus.FAILED },
+        where: { id: interview.id, userId, status: InterviewStatus.FAILED, preparationVersion: null },
         data: { status: InterviewStatus.GENERATING },
       });
       if (updateResult.count === 0) {
@@ -212,15 +217,14 @@ export async function processInterviewGeneration(params: {
         questions: storedQuestions,
       };
 
-      // ── Race guard: re-check status before writing ──────────────────────
-      // cancel() may have set status to CANCELLED while Gemini was running.
-      // If so, discard the result silently — never flip CANCELLED → READY.
-      const freshStatus = await prisma.interview.findUnique({
-        where: { id: interview.id },
-        select: { status: true },
+      // A cancellation can race the provider response. Check the status in the write itself.
+      const saved = await prisma.interview.updateMany({
+        where: { id: interview.id, userId, status: InterviewStatus.GENERATING, preparationVersion: null },
+        data: { questions: questionsBlob, status: InterviewStatus.READY },
       });
 
-      if (freshStatus?.status !== InterviewStatus.GENERATING) {
+      if (saved.count === 0) {
+        const freshStatus = await prisma.interview.findUnique({ where: { id: interview.id, userId }, select: { status: true } });
         console.warn(
           "[Interview] Discarding Gemini result — interview no longer GENERATING",
           { interviewId: interview.id, currentStatus: freshStatus?.status },
@@ -233,15 +237,6 @@ export async function processInterviewGeneration(params: {
           currentQuestion: null,
         };
       }
-      // ───────────────────────────────────────────────────────────────────
-
-      await prisma.interview.update({
-        where: { id: interview.id },
-        data: {
-          questions: questionsBlob,
-          status: InterviewStatus.READY,
-        },
-      });
 
       const uiQuestions = storedQuestions.map(
         (question: StoredInterviewQuestion) =>
@@ -267,8 +262,8 @@ export async function processInterviewGeneration(params: {
       });
       // Leave the row in FAILED so it can be retried safely later — never stuck
       // forever in GENERATING.
-      await prisma.interview.update({
-        where: { id: interview.id },
+      await prisma.interview.updateMany({
+        where: { id: interview.id, userId, status: InterviewStatus.GENERATING, preparationVersion: null },
         data: { status: InterviewStatus.FAILED },
       });
       throw error;

@@ -141,6 +141,10 @@ describe("comparable hybrid reports", () => {
   it("accepts explicit organizations and leaves company-only interviews unrecorded", () => {
     expect(readReportOrganizationScope({ companyType: "STARTUP", company: "Example", voicePlan: {} })).toBeUndefined();
     expect(readReportOrganizationScope({ voicePlan: { organizationProfile: "MID_SCALE", experienceBand: " intermediate " } })).toMatchObject({ organizationProfile: "MID_SCALE", experienceBand: "intermediate" });
+    expect(readReportOrganizationScope({ voicePlan: { organizationProfile: "MID_SCALE" } }, {
+      organizationProfile: "MNC",
+      preparationPlan: { strategy: { policyVersion: 1, experience: { band: "FRESHER" } } },
+    })).toEqual({ organizationProfile: "MNC", strategyVersion: "1", experienceBand: "FRESHER" });
     expect(organizationOptions(["STARTUP", "STARTUP", "MNC", undefined])).toEqual([
       { key: "STARTUP", label: "Startup", count: 2 }, { key: "MNC", label: "MNC", count: 1 }, { key: "unrecorded", label: "Organization not recorded", count: 1 },
     ]);
