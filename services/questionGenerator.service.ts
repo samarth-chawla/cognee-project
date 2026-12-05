@@ -3,6 +3,7 @@ import { Difficulty, InterviewStatus } from "@prisma/client";
 import { generateInterviewQuestions } from "@/lib/ai/questionGenerator";
 import { prisma } from "@/lib/db/prisma";
 import { prepareInterviewPrompt } from "./promptBuilder.service";
+import { prepareComprehensiveInterview } from "./interviewPreparation.service";
 import { resolveCompanyName, replaceCompanyPlaceholder } from "@/lib/utils/company";
 import { withInFlight } from "@/lib/utils/dedup";
 import { initPipelineUsage } from "@/services/pipelineUsage.service";
@@ -143,9 +144,8 @@ export async function processInterviewGeneration(params: {
     throw new Error("Unauthorized");
   }
 
-  // The comprehensive producer is introduced in Phase 3. Keep its rows out of legacy generation.
   if (interview.preparationVersion != null) {
-    throw new Error("COMPREHENSIVE_PREPARATION_UNAVAILABLE");
+    return prepareComprehensiveInterview(interview);
   }
 
   const existingQuestions = extractStoredQuestions(interview.questions);

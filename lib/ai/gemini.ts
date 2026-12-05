@@ -1,5 +1,8 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { DEFAULT_MODELS } from "@/lib/utils/constants";
+import { setTimeout as sleep } from "node:timers/promises";
+
+type GeminiOptions = { json?: boolean; model?: string; signal?: AbortSignal };
 
 let client: GoogleGenerativeAI | null = null;
 
@@ -57,8 +60,6 @@ function isGeminiModelNotFoundError(error: unknown): boolean {
   return status === 404 || /404|not found/i.test(error.message);
 }
 
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
 /**
  * Text generation with Gemini, with centralized transient-error retry.
  *
@@ -77,7 +78,7 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 export async function geminiComplete(
   system: string,
   user: string,
-  opts: { json?: boolean; model?: string } = {},
+  opts: GeminiOptions = {},
 ): Promise<string> {
   const requestedModel = opts.model ?? DEFAULT_MODELS.gemini;
   const modelsToTry = [
@@ -89,6 +90,7 @@ export async function geminiComplete(
 
   for (const modelName of modelsToTry) {
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+      opts.signal?.throwIfAborted();
       // Backoff BEFORE each retry: attempt 1 immediate, attempt 2 after 1s,
       // attempt 3 after 2s (per the documented retry policy).
       if (attempt > 1) {
@@ -98,7 +100,7 @@ export async function geminiComplete(
             model: modelName,
             afterMs: waitMs,
           });
-          await sleep(waitMs);
+          await sleep(waitMs, undefined, { signal: opts.signal });
         }
       }
 
@@ -110,9 +112,11 @@ export async function geminiComplete(
             ? { generationConfig: { responseMimeType: "application/json" } }
             : {}),
         });
-        const res = await model.generateContent(user);
+        const res = await model.generateContent(user, opts.signal ? { signal: opts.signal } : undefined);
+        opts.signal?.throwIfAborted();
         return res.response.text();
       } catch (error) {
+        opts.signal?.throwIfAborted();
         lastError = error;
 
         // Model not found → skip straight to the next model, no retry.
@@ -167,7 +171,7 @@ export interface GeminiUsageResult {
 export async function geminiCompleteWithUsage(
   system: string,
   user: string,
-  opts: { json?: boolean; model?: string } = {},
+  opts: GeminiOptions = {},
 ): Promise<GeminiUsageResult> {
   const requestedModel = opts.model ?? DEFAULT_MODELS.gemini;
   const modelsToTry = [
@@ -179,6 +183,7 @@ export async function geminiCompleteWithUsage(
 
   for (const modelName of modelsToTry) {
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+      opts.signal?.throwIfAborted();
       if (attempt > 1) {
         const waitMs = BACKOFF_MS[attempt - 2];
         if (waitMs > 0) {
@@ -186,7 +191,7 @@ export async function geminiCompleteWithUsage(
             model: modelName,
             afterMs: waitMs,
           });
-          await sleep(waitMs);
+          await sleep(waitMs, undefined, { signal: opts.signal });
         }
       }
 
@@ -198,7 +203,8 @@ export async function geminiCompleteWithUsage(
             ? { generationConfig: { responseMimeType: "application/json" } }
             : {}),
         });
-        const res = await model.generateContent(user);
+        const res = await model.generateContent(user, opts.signal ? { signal: opts.signal } : undefined);
+        opts.signal?.throwIfAborted();
         const usage = res.response.usageMetadata;
 
         return {
@@ -209,6 +215,7 @@ export async function geminiCompleteWithUsage(
           totalTokens: usage?.totalTokenCount ?? 0,
         };
       } catch (error) {
+        opts.signal?.throwIfAborted();
         lastError = error;
 
         if (isGeminiModelNotFoundError(error)) {

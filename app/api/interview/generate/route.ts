@@ -62,6 +62,12 @@ export async function POST(req: NextRequest) {
     if (message === "COMPREHENSIVE_PREPARATION_UNAVAILABLE") {
       return NextResponse.json({ success: false, error: "Comprehensive interview preparation is not available" }, { status: 409 });
     }
+    if (message === "PREPARATION_RESUME_CHANGED") {
+      return NextResponse.json({ success: false, error: "The résumé changed during preparation. Start a new interview with the updated résumé." }, { status: 409 });
+    }
+    if (message === "PREPARATION_MEMORY_CHANGED") {
+      return NextResponse.json({ success: false, error: "Interview memory changed during preparation. Retry to prepare with the latest context." }, { status: 409 });
+    }
     console.error("[INTERVIEW_GENERATE_ERROR]", error);
     if (message === "Interview not found") {
       return NextResponse.json(

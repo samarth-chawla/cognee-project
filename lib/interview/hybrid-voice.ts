@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { HYBRID_CONVERSATION_MIN_MS, isVoiceSessionClockEnabled } from "./voice-clock";
 
-const questionText = z.string().trim().min(12).max(280)
+export const hybridQuestionText = z.string().trim().min(12).max(280)
   .refine((text) => /^[^?\r\n<>]+\?$/.test(text), "Expected one plain-text question");
 const evidenceId = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,59}$/);
 
@@ -11,18 +11,18 @@ const slotSchema = z.object({
   skill: z.string().trim().min(1).max(80),
   expectedDiscussion: z.string().trim().min(1).max(300).nullable(),
   evidence: z.array(z.object({ id: evidenceId, excerpt: z.string().trim().min(1).max(280) })).max(4),
-  backup: z.object({ text: questionText, referenceId: evidenceId.nullable() }),
+  backup: z.object({ text: hybridQuestionText, referenceId: evidenceId.nullable() }),
 });
 
 const planSchema = z.object({
   voicePlan: z.object({
     version: z.literal(1),
     slots: z.array(slotSchema).min(1).max(19),
-    conversationPrompt: questionText.optional(),
+    conversationPrompt: hybridQuestionText.optional(),
   }),
   questions: z.array(z.object({
     sequence: z.number().int().positive(),
-    displayQuestion: questionText,
+    displayQuestion: hybridQuestionText,
     ttsTranscript: z.string(),
     category: z.string().min(1),
     difficulty: z.enum(["EASY", "MEDIUM", "HARD"]),
@@ -35,7 +35,7 @@ const planSchema = z.object({
 
 const proposalSchema = z.object({
   afterSequence: z.number().int().positive(),
-  question: questionText,
+  question: hybridQuestionText,
   referenceId: z.union([evidenceId, z.null()]),
 }).strict();
 
@@ -68,13 +68,15 @@ export function isHybridVoiceEnabled(): boolean {
   return process.env.ENABLE_HYBRID_VOICE_PILOT === "true" && isVoiceSessionClockEnabled();
 }
 
-function questionKey(text: string) {
-  return text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+export function questionKey(text: string) {
+  return text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
 
-function allowsQuestionInSlot(text: string, category: string) {
-  const asksForAlgorithmImplementation = /\b(?:write|implement|code)\b[^?]{0,45}\b(?:algorithm|binary search|depth[- ]first search|breadth[- ]first search|sorting function|linked list)\b/i.test(text);
-  return category.toLowerCase() === "dsa" || !asksForAlgorithmImplementation;
+export function allowsQuestionInSlot(text: string, category: string) {
+  if (category.toUpperCase() === "DSA") return true;
+  const algorithm = /\b(?:binary search|depth[- ]first search|breadth[- ]first search|merge sort|quick ?sort|reverse a linked list|dynamic programming|two[- ]sum)\b/i;
+  const dedicatedExercise = /\b(?:write|implement|code|design)\b[^?]{0,55}\b(?:algorithm|sorting function|linked list|binary tree)\b|\b(?:given|given only) (?:an?|the) (?:array|string|list|tree|graph)\b[^?]{0,90}\b(?:find|return|sort|reverse|count)\b/i;
+  return !dedicatedExercise.test(text) && !(algorithm.test(text) && /\b(?:algorithm|implement|write|code|solve|complexity|explain)\b/i.test(text));
 }
 
 export function readHybridVoicePlan(value: unknown): HybridVoicePlan | null {

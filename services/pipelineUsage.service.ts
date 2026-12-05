@@ -146,22 +146,24 @@ export async function markQuestionGenerationStart(interviewId: string): Promise<
 
 export async function markQuestionGenerationSuccess(
   interviewId: string,
-  usage: GeminiUsageMetadata,
+  usage: GeminiUsageMetadata | undefined,
   durationMs: number,
 ): Promise<void> {
-  const cost = calculateGeminiCost(usage.model, usage.inputTokens, usage.outputTokens);
+  const cost = usage && calculateGeminiCost(usage.model, usage.inputTokens, usage.outputTokens);
 
   await updateStage(interviewId, {
     questionGenerationStatus: PipelineStatus.SUCCESS,
     questionGenerationCompletedAt: new Date(),
     questionGenerationDurationMs: durationMs,
-    geminiModel: usage.model,
-    geminiInputTokens: usage.inputTokens,
-    geminiOutputTokens: usage.outputTokens,
-    geminiTotalTokens: usage.totalTokens,
-    geminiInputCostUsd: new Prisma.Decimal(cost.inputCostUsd),
-    geminiOutputCostUsd: new Prisma.Decimal(cost.outputCostUsd),
-    geminiTotalCostUsd: new Prisma.Decimal(cost.totalCostUsd),
+    ...(usage && cost && {
+      geminiModel: usage.model,
+      geminiInputTokens: usage.inputTokens,
+      geminiOutputTokens: usage.outputTokens,
+      geminiTotalTokens: usage.totalTokens,
+      geminiInputCostUsd: new Prisma.Decimal(cost.inputCostUsd),
+      geminiOutputCostUsd: new Prisma.Decimal(cost.outputCostUsd),
+      geminiTotalCostUsd: new Prisma.Decimal(cost.totalCostUsd),
+    }),
   });
 }
 

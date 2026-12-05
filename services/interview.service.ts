@@ -1,9 +1,9 @@
-import { createHash } from "node:crypto";
 import { prisma } from "@/lib/db/prisma";
 import { InterviewStatus, type Prisma } from "@prisma/client";
 import { ActiveInterviewError } from "@/lib/errors/ActiveInterviewError";
 import { getLimits, getUsageWindowBounds } from "@/lib/config/limits";
 import { planInterviewStrategy } from "@/lib/interview/strategy";
+import { resumeTextFingerprint } from "../lib/interview/resume-fingerprint";
 import { VOICE_SESSION_DURATION_MS } from "@/lib/interview/voice-clock";
 import type { StartInterviewInput } from "@/lib/validations/interview-setup";
 
@@ -137,7 +137,7 @@ export async function createInterviewSession(params: StartInterviewInput & { use
         durationSeconds: VOICE_SESSION_DURATION_MS / 1000,
         questionBudget: input.questionBudget,
         professionalExperienceMonths,
-        resumeTextFingerprint: createHash("sha256").update(latestResume.rawText).digest("hex"),
+        resumeTextFingerprint: resumeTextFingerprint(latestResume.rawText),
         strategy,
       })) as Prisma.InputJsonObject;
 
