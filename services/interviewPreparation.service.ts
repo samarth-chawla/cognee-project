@@ -24,7 +24,9 @@ const generationPrompt = "Prepare a spoken technical interview from the supplied
   "Use a relevant evidence ID only when the question relies on it, otherwise return null. " +
   "Candidate claims are unverified and listed skills do not establish experience. An assessed practice finding is historical: " +
   "revisit it with a fresh question without telling the candidate they were weak. Use a hypothetical prompt when context is sparse. " +
-  "Keep skill within 80 characters, question text within 280 characters, and expectedDiscussion within 300 characters or null.";
+  "Keep skill within 80 characters, question text within 280 characters, and expectedDiscussion within 300 characters or null. " +
+  "You may add a top-level conversationPrompt for an unscored reflection on a relevant project or trade-off. " +
+  "Use a single spoken question distinct from the assessment questions. Omit it when there is no relevant prompt.";
 
 type PreparationInterview = Interview & {
   resume: Resume | null;

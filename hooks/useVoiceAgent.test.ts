@@ -6,7 +6,7 @@ import { useVoiceAgentStore } from "../store/useVoiceAgentStore";
 import { useVoiceAgent, type UseVoiceAgentReturn } from "./useVoiceAgent";
 import type { AgentConnectionHandlers } from "../lib/deepgram/voice-agent/connection";
 import { HYBRID_ANSWER_FUNCTION, INJECT_DELAY_MS, MIN_SILENCE_BEFORE_FUNCTION_MS, MIN_TURN_MS } from "../lib/deepgram/voice-agent/settings";
-import { HYBRID_ANSWER_GRACE_MS, HYBRID_CLOSING_MS } from "../lib/interview/voice-clock";
+import { HYBRID_CLOSING_MS, VOICE_SESSION_DURATION_MS } from "../lib/interview/voice-clock";
 
 const audio = vi.hoisted(() => ({ connection: vi.fn(), mic: vi.fn(), player: vi.fn() }));
 vi.mock("@/lib/deepgram/voice-agent/connection", () => ({ AgentConnection: audio.connection }));
@@ -226,47 +226,60 @@ describe("voice session startup", () => {
     }
   });
 
-  it("lets an in-flight response cross the deadline and submits a time-limit result at the grace boundary", async () => {
+  it("stops microphone and playback at the 15-minute deadline while the candidate is speaking", async () => {
     vi.useFakeTimers();
     const now = Date.now();
-    const initialMs = HYBRID_CLOSING_MS + 1000;
-    const clock = { startedAt: new Date(now - 890_000).toISOString(), deadlineAt: new Date(now + initialMs).toISOString(), serverNow: new Date(now).toISOString() };
+    const initialMs = HYBRID_CLOSING_MS + 1250;
+    const deadline = now + initialMs;
+    const clock = { startedAt: new Date(deadline - VOICE_SESSION_DURATION_MS).toISOString(), deadlineAt: new Date(deadline).toISOString(), serverNow: new Date(now).toISOString() };
     let handlers: AgentConnectionHandlers | undefined;
+    const socket = {
+      connect: vi.fn().mockResolvedValue(undefined), sendSettings: vi.fn(), sendKeepAlive: vi.fn(),
+      sendInjectAgentMessage: vi.fn(), close: vi.fn(),
+    };
+    const stopMic = vi.fn();
+    const disposePlayback = vi.fn();
     audio.connection.mockImplementation(function (options: AgentConnectionHandlers) {
       handlers = options;
-      return {
-        connect: vi.fn().mockResolvedValue(undefined), sendSettings: vi.fn(), sendKeepAlive: vi.fn(),
-        sendInjectAgentMessage: vi.fn(), close: vi.fn(),
-      };
+      return socket;
     });
     audio.player.mockImplementation(function () {
-      return { suspended: false, prepare: vi.fn(), clear: vi.fn(), dispose: vi.fn() };
+      return { suspended: false, prepare: vi.fn(), clear: vi.fn(), dispose: disposePlayback };
     });
     audio.mic.mockImplementation(function () {
-      return { suspended: false, start: vi.fn().mockResolvedValue(undefined), stop: vi.fn() };
+      return { suspended: false, start: vi.fn().mockResolvedValue(undefined), stop: stopMic };
     });
+    let resolveAnswer!: (response: Response) => void;
+    const saveResponse = new Promise<Response>((resolve) => { resolveAnswer = resolve; });
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(Response.json({ success: true, data: { token: "fixture-token" } }))
       .mockResolvedValueOnce(Response.json({ success: true, data: clock }))
-      .mockResolvedValueOnce(Response.json({ success: true, data: { done: true, index: 1, totalQuestions: 2, nextQuestion: null } }));
+      .mockReturnValueOnce(saveResponse);
     vi.stubGlobal("fetch", fetchMock);
     const { start, stop } = renderVoiceHook();
 
     try {
       expect(await start({
-        id: "grace-fixture", clockEnabled: true, voiceClock: clock,
+        id: "deadline-fixture", clockEnabled: true, voiceClock: clock,
         questions: [{ sequence: 1, prompt: "How did you catch the webhook timeout?" }],
         hybridVoice: { version: 1, totalQuestions: 2, stage: "assessment", nextSlot: null },
       })).toEqual({ ok: true });
       handlers?.onMessage?.({ type: "SettingsApplied" });
       handlers?.onMessage?.({ type: "UserStartedSpeaking" });
-      await vi.advanceTimersByTimeAsync(initialMs + HYBRID_ANSWER_GRACE_MS - 1000);
+      await vi.advanceTimersByTimeAsync(initialMs - 1);
       expect(fetchMock).toHaveBeenCalledTimes(2);
-      expect(useVoiceAgentStore.getState().clockRemainingSeconds).toBe(0);
-      await vi.advanceTimersByTimeAsync(1000);
+      expect(socket.close).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(stopMic).toHaveBeenCalledOnce();
+      expect(disposePlayback).toHaveBeenCalledOnce();
+      expect(socket.close).toHaveBeenCalledOnce();
       expect(fetchMock).toHaveBeenCalledTimes(3);
       expect(JSON.parse(fetchMock.mock.calls[2][1].body)).toMatchObject({ answerStatus: "time_limit", transcript: "" });
+      expect(useVoiceAgentStore.getState().clockRemainingSeconds).toBe(0);
+      resolveAnswer(Response.json({ success: true, data: { done: true, index: 1, totalQuestions: 2, nextQuestion: null } }));
+      await vi.advanceTimersByTimeAsync(0);
       expect(useVoiceAgentStore.getState().state).toBe("WAIT_FOR_BACKEND");
+      expect(socket.sendInjectAgentMessage).toHaveBeenCalledOnce();
     } finally {
       stop();
     }

@@ -7,12 +7,14 @@ import { hasHybridVoicePlan } from "../lib/interview/hybrid-voice";
 /** The caller holds the Interview row lock. Completion and the report job commit together. */
 export async function closeLockedInterview(
   tx: Prisma.TransactionClient,
-  interview: { id: string; userId: string; status: string; endedAt: Date | null },
+  interview: { id: string; userId: string; status: string; endedAt: Date | null; voiceDeadlineAt?: Date | null },
 ): Promise<string | null> {
   if (interview.status !== InterviewStatus.COMPLETED || !interview.endedAt) {
+    const now = new Date();
+    const completedAt = interview.voiceDeadlineAt && interview.voiceDeadlineAt < now ? interview.voiceDeadlineAt : now;
     await tx.interview.update({
       where: { id: interview.id },
-      data: { status: InterviewStatus.COMPLETED, endedAt: interview.endedAt ?? new Date() },
+      data: { status: InterviewStatus.COMPLETED, endedAt: interview.endedAt ?? completedAt },
     });
   }
 
@@ -41,20 +43,25 @@ export async function closeInterviewAndQueueReport(input: {
       userId: string;
       status: string;
       endedAt: Date | null;
+      voiceDeadlineAt: Date | null;
       questions: Prisma.JsonValue;
       activeClientId: string | null;
     }>>`
-      SELECT "id", "userId", "status", "endedAt", "questions", "questions"->>'activeClientId' AS "activeClientId"
+      SELECT "id", "userId", "status", "endedAt", "voiceDeadlineAt", "questions", "questions"->>'activeClientId' AS "activeClientId"
       FROM "Interview" WHERE "id" = ${input.interviewId} AND "userId" = ${input.userId}
       FOR UPDATE
     `;
     if (!interview) return { status: "not_found" };
-    if (hasHybridVoicePlan(interview.questions) && (!input.clientId || input.clientId !== interview.activeClientId)) {
+    const hybrid = hasHybridVoicePlan(interview.questions);
+    if (hybrid && (!input.clientId || input.clientId !== interview.activeClientId)) {
       return { status: "client_mismatch" };
     }
     if (interview.status !== "READY" && interview.status !== "ONGOING" && interview.status !== "COMPLETED") {
       return { status: "not_ready" };
     }
-    return { status: "closed", reportId: await closeLockedInterview(tx, interview) };
+    return {
+      status: "closed",
+      reportId: await closeLockedInterview(tx, { ...interview, voiceDeadlineAt: hybrid ? interview.voiceDeadlineAt : null }),
+    };
   });
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type DragEvent } from "react";
+import { useAuth } from "@clerk/nextjs";
 import { FileText, RefreshCw, Upload } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -79,6 +80,7 @@ export function ResumeUpload({
   /** Id of the explanatory text above the control. */
   describedById: string;
 }) {
+  const { getToken } = useAuth();
   const errorId = useId();
   const statusId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -97,9 +99,14 @@ export function ResumeUpload({
     onBusyChange(next.phase !== "idle");
   }
 
-  useEffect(() => () => xhrRef.current?.abort(), []);
+  useEffect(() => () => {
+    const pending = xhrRef.current;
+    xhrRef.current = null;
+    pending?.abort();
+  }, []);
 
-  function upload(file: File) {
+  async function upload(file: File) {
+    if (xhrRef.current) return;
     const problem = checkFile(file);
     if (problem) {
       setError(problem);
@@ -108,11 +115,30 @@ export function ResumeUpload({
     setError(null);
     setPhase({ phase: "uploading", fileName: file.name, percent: 0 });
 
-    const form = new FormData();
-    form.append("file", file);
     const xhr = new XMLHttpRequest();
     xhrRef.current = xhr;
+    let token;
+    try {
+      token = await getToken({ skipCache: true });
+    } catch {
+      if (xhrRef.current !== xhr) return;
+      xhrRef.current = null;
+      setPhase({ phase: "idle" });
+      setError("We couldn't verify your session. Refresh the page, then retry the upload.");
+      return;
+    }
+    if (xhrRef.current !== xhr) return;
+    if (!token) {
+      xhrRef.current = null;
+      setPhase({ phase: "idle" });
+      setError(readError(401, null));
+      return;
+    }
+
+    const form = new FormData();
+    form.append("file", file);
     xhr.open("POST", RESUME_ENDPOINT);
+    xhr.setRequestHeader("Authorization", `Bearer ${token}`);
     xhr.responseType = "json";
 
     xhr.upload.onprogress = (event) => {
@@ -153,7 +179,7 @@ export function ResumeUpload({
   function onPick(files: FileList | null) {
     const file = files?.[0];
     if (inputRef.current) inputRef.current.value = "";
-    if (file) upload(file);
+    if (file) void upload(file);
   }
 
   function onDrop(event: DragEvent<HTMLDivElement>) {

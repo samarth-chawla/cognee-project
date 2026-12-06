@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { preparedBatchFixture, preparedReadyFixture, preparedSetupFixture } from "./__fixtures__/prepared-ready";
-import { chooseHybridQuestion, readHybridVoicePlan } from "./hybrid-voice";
+import { chooseHybridConversationQuestion, chooseHybridQuestion, readHybridVoicePlan } from "./hybrid-voice";
 import { prepareFallbackEnvelope, prepareHybridEnvelope } from "./prepared-interview";
 
 describe("prepared interview handoff", () => {
@@ -45,5 +45,33 @@ describe("prepared interview handoff", () => {
 
   it("provides validated curated questions at supported depth", () => {
     expect(readHybridVoicePlan(prepareFallbackEnvelope(preparedSetupFixture))).not.toBeNull();
+  });
+
+  it("prepares an optional unscored conversation for an engaged candidate with time left", () => {
+    const conversationPrompt = "What would you change if you led that migration again?";
+    const questions = preparedBatchFixture.questions.map((question) => ({ ...question, referenceId: null }));
+    const plan = readHybridVoicePlan(prepareHybridEnvelope(preparedSetupFixture, [], { questions, conversationPrompt }));
+    expect(plan?.voicePlan.conversationPrompt).toBe(conversationPrompt);
+    if (!plan) throw new Error("Expected a valid plan");
+    const first = { sequence: 1, status: "answered" as const, transcript: "I designed and tested delivery retries." };
+    const backup = chooseHybridQuestion({ plan, sequence: 1, answerStatus: "answered", transcript: first.transcript });
+    if (!backup) throw new Error("Expected a backup");
+    plan.questions.push(backup);
+    const answers = [first, { ...first, sequence: 2 }];
+    const input = { plan, sequence: 2, remainingMs: 120_000, answers };
+    expect(chooseHybridConversationQuestion(input)).toMatchObject({ sequence: 3, displayQuestion: conversationPrompt, scored: false });
+    expect(chooseHybridConversationQuestion({ ...input, remainingMs: 30_000 })).toBeNull();
+    expect(chooseHybridConversationQuestion({ ...input, answers: [first, { ...answers[1], status: "skipped" }] })).toBeNull();
+  });
+
+  it.each([
+    preparedBatchFixture.questions[0].text.toUpperCase(),
+    "Given an array of integers, return the two positions whose values sum to a target?",
+    ["What would you change in a later rollout?"],
+  ])("drops an invalid optional conversation without discarding prepared assessment", (conversationPrompt) => {
+    const questions = preparedBatchFixture.questions.map((question) => ({ ...question, referenceId: null }));
+    const plan = readHybridVoicePlan(prepareHybridEnvelope(preparedSetupFixture, [], { questions, conversationPrompt }));
+    expect(plan).not.toBeNull();
+    expect(plan?.voicePlan.conversationPrompt).toBeUndefined();
   });
 });

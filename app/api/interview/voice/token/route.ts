@@ -35,7 +35,7 @@ export async function GET(request: NextRequest) {
       const interview = dbUser
         ? await prisma.interview.findFirst({
             where: { id: interviewId, userId: dbUser.id },
-            select: { status: true, questions: true },
+            select: { status: true, questions: true, voiceDeadlineAt: true },
           })
         : null;
       if (!interview) {
@@ -45,13 +45,17 @@ export async function GET(request: NextRequest) {
         return failure("Interview is no longer open for voice", 409);
       }
       const questions = interview.questions;
+      const hybrid = hasHybridVoicePlan(questions);
       const activeClientId = questions && typeof questions === "object" && "activeClientId" in questions
         ? questions.activeClientId : null;
-      const clientMismatch = hasHybridVoicePlan(questions)
+      const clientMismatch = hybrid
         ? !clientId || activeClientId !== clientId
         : activeClientId && clientId && activeClientId !== clientId;
       if (clientMismatch) {
         return failure("Session taken over by another device", 403);
+      }
+      if (hybrid && interview.voiceDeadlineAt && interview.voiceDeadlineAt.getTime() <= Date.now()) {
+        return failure("The 15-minute interview limit has been reached", 409);
       }
     }
 

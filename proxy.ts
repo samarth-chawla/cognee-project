@@ -43,8 +43,19 @@ const isPublicRoute = createRouteMatcher([
   "/sign-up(.*)",
 ]);
 
+function isProtectedApi(request: NextRequest): boolean {
+  return request.nextUrl.pathname.startsWith("/api/") && isProtectedRoute(request);
+}
+
+function apiUnauthorized() {
+  return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
+}
+
 const clerk = clerkMiddleware(async (auth, req) => {
-  if (isProtectedRoute(req) && !isPublicRoute(req)) {
+  if (isProtectedApi(req)) {
+    const { userId } = await auth();
+    if (!userId) return apiUnauthorized();
+  } else if (isProtectedRoute(req) && !isPublicRoute(req)) {
     await auth.protect();
   }
 
@@ -125,11 +136,14 @@ export default async function proxy(
   // Blocked by rate limit — short-circuit before Clerk runs.
   if (outcome.kind === "blocked") return outcome.response;
 
-  // Otherwise run the existing Clerk auth middleware unchanged.
-  const res = await clerk(request, event);
+  const result = await clerk(request, event);
+  // Clerk can redirect to a session handshake before calling the handler.
+  // A browser API request needs a same-origin response it can read.
+  const res = isProtectedApi(request) && result && result.status >= 300 && result.status < 400 &&
+    result.headers.has("location") ? apiUnauthorized() : result;
 
   // Annotate the response with rate-limit headers when allowed. We only
-  // decorate a response Clerk actually returned (e.g. 401/307); for public
+  // decorate a response Clerk actually returned; for public
   // routes where Clerk continues without a response, we leave it untouched to
   // avoid perturbing Clerk's request-rewrite flow.
   if (outcome.kind === "allowed" && res && "headers" in res) {
