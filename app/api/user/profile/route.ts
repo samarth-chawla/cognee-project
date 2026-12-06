@@ -5,6 +5,7 @@ import { getFullProfile, updateProfile } from "@/services/user.service";
 import { profileUpdateSchema } from "@/lib/validations/profile";
 import { success, failure, unauthorized, handleZodError } from "@/lib/utils/api";
 import { prisma } from "@/lib/db";
+import { comprehensiveSetupAvailable } from "@/lib/interview/setup-rollout";
 
 export async function GET() {
   try {
@@ -34,6 +35,7 @@ export async function GET() {
         updatedAt: profile.updatedAt,
       },
       profile: profile.profile,
+      comprehensiveSetupAvailable: comprehensiveSetupAvailable(),
       latestResume: profile.resumes[0] ?? null,
       latestJobDescription: profile.jobDescriptions[0] ?? null,
       analytics: profile.analytics,

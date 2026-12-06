@@ -35,6 +35,21 @@ describe("loading saved values", () => {
 });
 
 describe("validation and payloads", () => {
+  it("keeps zero months, distinguishes unconfirmed experience, and preserves legacy preferences", () => {
+    const profile = { experience: "3-5 Years", professionalExperienceMonths: 0, targetRole: "Engineer", targetCompanies: ["Meta"] };
+    const details = detailsFrom(profile, true);
+    expect(details.professionalExperienceMonths).toBe("0");
+    expect(detailsPayload(details)).toEqual({ professionalExperienceMonths: 0, githubUrl: "", linkedinUrl: "" });
+    expect(validateDetails({ ...details, professionalExperienceMonths: "3.5" })).toHaveProperty("professionalExperienceMonths");
+    expect(validateDetails({ ...details, experience: "", professionalExperienceMonths: "" })).toHaveProperty("professionalExperienceMonths");
+    expect(detailsPayload({ ...details, professionalExperienceMonths: "" })).toMatchObject({ professionalExperienceMonths: null });
+    const preferences = preferencesFrom(profile, true);
+    expect(preferences.preferredOrganizationProfile).toBe("");
+    expect(preferencesPayload({ ...preferences, preferredOrganizationProfile: "MID_SCALE" })).toEqual({
+      targetRole: "Engineer", preferredOrganizationProfile: "MID_SCALE",
+    });
+  });
+
   it("accepts empty links, rejects partial ones", () => {
     expect(validateDetails({ experience: "", githubUrl: "", linkedinUrl: " " })).toEqual({});
     expect(validateDetails({ experience: "", githubUrl: "github.com/me", linkedinUrl: "https://linkedin.com/in/me" })).toEqual({

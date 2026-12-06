@@ -11,6 +11,7 @@ import { Skeleton } from "@/components/ui/feedback";
 import { Field, FieldError, FieldHint, Label } from "@/components/ui/field";
 import { Input, Select } from "@/components/ui/input";
 import { ROUTES } from "@/lib/utils/constants";
+import { ExperienceMonthsField, OrganizationPreference } from "@/components/interview/InterviewSetupFields";
 import { cn } from "@/lib/utils";
 import { ChoiceCard } from "@/app/onboarding/_components/ChoiceCard";
 import { ResumeUpload } from "@/app/onboarding/_components/ResumeUpload";
@@ -229,6 +230,14 @@ export function DetailsForm({ initial, onSaved }: { initial: DetailsValues; onSa
     <Card>
       <form noValidate onSubmit={submit}>
         <div className="grid gap-5 px-5 py-5 sm:px-6 sm:py-6 md:grid-cols-2">
+          {values.professionalExperienceMonths !== undefined ? (
+            <div className="md:col-span-2">
+              <ExperienceMonthsField value={values.professionalExperienceMonths}
+                onChange={(value) => update("professionalExperienceMonths", value)}
+                error={errors.professionalExperienceMonths}
+                required={!values.experience} />
+            </div>
+          ) : (
           <Field className="md:col-span-2">
             <Label htmlFor={ids.experience}>Experience</Label>
             {/* Width on a wrapper so the select's chevron stays inside it. */}
@@ -244,6 +253,7 @@ export function DetailsForm({ initial, onSaved }: { initial: DetailsValues; onSa
             </div>
             {errors.experience && <FieldError>{errors.experience}</FieldError>}
           </Field>
+          )}
           <Field>
             <Label htmlFor={ids.github}>GitHub</Label>
             <Input
@@ -376,6 +386,12 @@ export function PreferencesForm({ initial, onSaved }: { initial: PreferenceValue
             {errors.targetRole && <FieldError id={`${ids.role}-error`}>{errors.targetRole}</FieldError>}
           </Field>
 
+          {values.preferredOrganizationProfile !== undefined ? (
+            <OrganizationPreference value={values.preferredOrganizationProfile}
+              onChange={(value) => update("preferredOrganizationProfile", value)}
+              error={errors.preferredOrganizationProfile} />
+          ) : (
+          <>
           <fieldset aria-describedby={ids.level} className="flex flex-col gap-3">
             <Legend>Interview level</Legend>
             <FieldHint id={ids.level}>How demanding the questions are. You can change it for any interview.</FieldHint>
@@ -428,6 +444,8 @@ export function PreferencesForm({ initial, onSaved }: { initial: PreferenceValue
             </div>
             {errors.interviewTypes && <FieldError>{errors.interviewTypes}</FieldError>}
           </fieldset>
+          </>
+          )}
         </div>
         <SaveBar status={status} dirty={dirty} saving={saving} label="Save preferences" />
       </form>

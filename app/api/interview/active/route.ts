@@ -46,7 +46,7 @@ export async function GET(request: Request) {
         status: { in: ACTIVE_STATUSES },
       },
       orderBy: { createdAt: "desc" },
-      select: { id: true, status: true, questions: true, organizationProfile: true, preparationVersion: true },
+      select: { id: true, status: true, questions: true, organizationProfile: true, preparationVersion: true, voiceStartedAt: true },
     });
 
     if (active && clientId) {
@@ -71,6 +71,7 @@ export async function GET(request: Request) {
             ...(active.preparationVersion != null && {
               organizationProfile: active.organizationProfile,
               preparationVersion: active.preparationVersion,
+              voiceStarted: active.voiceStartedAt !== null,
             }),
           }
         : null,

@@ -1,6 +1,7 @@
 import { API } from "@/lib/utils/constants";
 import type { Report } from "@/types";
 import { parseOrganizationProfile, type OrganizationProfile } from "@/lib/interview/results-cohort";
+import type { ActiveSetup } from "@/lib/interview/setup-destination";
 
 /**
  * Everything the dashboard shows comes from existing endpoints, unchanged:
@@ -19,6 +20,9 @@ export interface DashboardProfile {
   preferredDifficulty: string | null;
   targetCompanies: string[];
   interviewTypes: string[];
+  comprehensiveSetupAvailable?: boolean;
+  professionalExperienceMonths?: number | null;
+  preferredOrganizationProfile?: OrganizationProfile;
   resume: { fileName: string; uploadedAt: string } | null;
 }
 
@@ -33,7 +37,7 @@ export interface PendingReport {
 export interface DashboardData {
   profile: DashboardProfile;
   reports: Report[];
-  active: { interviewId: string; status: ActiveStatus } | null;
+  active: (ActiveSetup & { status: ActiveStatus }) | null;
   pending: PendingReport | null;
 }
 
@@ -76,10 +80,18 @@ export async function loadDashboard(): Promise<DashboardData> {
       preferredDifficulty: profile.preferredDifficulty ?? null,
       targetCompanies: profile.targetCompanies ?? [],
       interviewTypes: profile.interviewTypes ?? [],
+      ...(data.comprehensiveSetupAvailable === true && {
+        comprehensiveSetupAvailable: true,
+        professionalExperienceMonths: profile.professionalExperienceMonths ?? null,
+        preferredOrganizationProfile: parseOrganizationProfile(profile.preferredOrganizationProfile),
+      }),
       resume: resume ? { fileName: resume.originalFileName, uploadedAt: resume.uploadedAt } : null,
     },
     reports: Array.isArray(historyRes.body.data) ? historyRes.body.data : [],
-    active: active?.interviewId ? { interviewId: active.interviewId, status: active.status } : null,
+    active: active?.interviewId ? {
+      interviewId: active.interviewId, status: active.status,
+      ...(active.preparationVersion != null && { preparationVersion: active.preparationVersion, voiceStarted: active.voiceStarted }),
+    } : null,
     pending: pending?.interviewId
       ? {
           interviewId: pending.interviewId,

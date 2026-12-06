@@ -246,8 +246,8 @@ export default function VoiceInterview({ interview, onExit }: VoiceInterviewProp
           <div className="flex shrink-0 items-center gap-2 sm:gap-3">
             {progress && !isOpenConversation && (
               <span className="hidden text-small text-fg-muted md:inline">
-                Question <span className="font-data tabular-nums text-fg">{Math.min(Math.max(currentQuestion, 1), totalQuestions)}</span> of{" "}
-                <span className="font-data tabular-nums">{totalQuestions}</span>
+                Question <span className="font-data tabular-nums text-fg">{Math.min(Math.max(currentQuestion, 1), totalQuestions)}</span>
+                {!interview.hybridVoice && <> of <span className="font-data tabular-nums">{totalQuestions}</span></>}
               </span>
             )}
             {countdown && !finishing && (
@@ -350,8 +350,8 @@ export default function VoiceInterview({ interview, onExit }: VoiceInterviewProp
                 <h2 id="question-title" className="text-small font-medium text-fg-muted">
                   {isOpenConversation ? "Open conversation" : progress ? (
                     <>
-                      Question <span className="font-data tabular-nums text-fg">{Math.min(Math.max(currentQuestion, 1), totalQuestions)}</span> of{" "}
-                      <span className="font-data tabular-nums">{totalQuestions}</span>
+                      Question <span className="font-data tabular-nums text-fg">{Math.min(Math.max(currentQuestion, 1), totalQuestions)}</span>
+                      {!interview.hybridVoice && <> of <span className="font-data tabular-nums">{totalQuestions}</span></>}
                     </>
                   ) : (
                     "Current question"

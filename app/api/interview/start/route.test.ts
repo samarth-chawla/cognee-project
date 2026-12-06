@@ -4,6 +4,8 @@ import { expect, it, vi } from "vitest";
 import { preparedBatchFixture, technicalPreparedFixture } from "../../../../lib/interview/__fixtures__/prepared-ready";
 import { INTERVIEW_PREPARATION_TIMEOUT_MS, RESUME_BRIEF_TIMEOUT_MS } from "../../../../lib/ai/gemini-deadline";
 import { readHybridVoicePlan } from "../../../../lib/interview/hybrid-voice";
+import { comprehensiveStartRequest } from "../../../../lib/interview/setup-fields";
+import { interviewSetupDestination } from "../../../../lib/interview/setup-destination";
 
 const { auth, generateQuestions, preparePrompt, summarizeResume, prepareBatch, recall } = vi.hoisted(() => ({
   auth: vi.fn(), generateQuestions: vi.fn(), preparePrompt: vi.fn(), summarizeResume: vi.fn(), prepareBatch: vi.fn(), recall: vi.fn(),
@@ -25,12 +27,15 @@ vi.mock("@/lib/validations/interview-setup", () => import("../../../../lib/valid
 vi.mock("@/lib/ai/questionGenerator", () => ({ generateInterviewQuestions: generateQuestions }));
 vi.mock("@/services/interview.service", () => import("../../../../services/interview.service"));
 vi.mock("@/services/questionGenerator.service", () => import("../../../../services/questionGenerator.service"));
+vi.mock("@/services/voiceInterview.service", () => import("../../../../services/voiceInterview.service"));
+vi.mock("@/services/answer.service", () => ({ saveInterviewAnswer: vi.fn() }));
 vi.mock("../../../../services/promptBuilder.service", () => ({ prepareInterviewPrompt: preparePrompt }));
 vi.mock("../../../../services/cognee.service", () => ({ recallCandidateMemory: recall }));
 vi.mock("../../../../lib/ai/gemini", () => ({ geminiComplete: summarizeResume, geminiCompleteWithUsage: prepareBatch }));
 vi.mock("@/services/pipelineUsage.service", () => ({
   initPipelineUsage: vi.fn(), abortPipeline: vi.fn(), markQuestionGenerationStart: vi.fn(),
   markQuestionGenerationSuccess: vi.fn(), markQuestionGenerationFailed: vi.fn(),
+  accumulateDeepgramAudio: vi.fn(),
 }));
 vi.mock("../../../../services/pipelineUsage.service", () => ({
   initPipelineUsage: vi.fn(), markQuestionGenerationStart: vi.fn(),
@@ -307,6 +312,8 @@ it.runIf(process.env.RUN_LOCAL_PREPARATION_TEST === "true").each([
   const { POST: start } = await import("./route");
   const { POST: generate } = await import("../generate/route");
   const { GET: resume } = await import("../[id]/route");
+  const { POST: takeover } = await import("../[id]/takeover/route");
+  const { POST: voiceReady } = await import("../voice/ready/route");
   const { prisma } = await import("../../../../lib/db/prisma");
   const { strategy, batch } = technicalPreparedFixture(organizationProfile);
   const key = randomUUID();
@@ -329,7 +336,9 @@ it.runIf(process.env.RUN_LOCAL_PREPARATION_TEST === "true").each([
     prepareBatch.mockClear();
     prepareBatch.mockResolvedValueOnce({ text: JSON.stringify(batch), model: "test", inputTokens: 20, outputTokens: 10, totalTokens: 30 });
 
-    const startReply = await start(request("start", { mode: "comprehensive", role: strategy.role, organizationProfile }));
+    const startReply = await start(request("start", comprehensiveStartRequest({
+      role: strategy.role, organizationProfile, experienceMonths: " 36 ", jobDescription: " ",
+    })));
     expect(startReply.status).toBe(200);
     const { data: { interviewId } } = await startReply.json();
     const generateReply = await generate(request("generate", { interviewId }));
@@ -357,6 +366,15 @@ it.runIf(process.env.RUN_LOCAL_PREPARATION_TEST === "true").each([
     } });
     expect(await (await generate(request("generate", { interviewId }))).json()).toMatchObject(generated);
     expect(prepareBatch).toHaveBeenCalledOnce();
+    expect(interviewSetupDestination({ interviewId, status: stored.status, preparationVersion: stored.preparationVersion ?? undefined }))
+      .toBe(`/interviews/check?interview=${interviewId}`);
+    expect(stored.voiceStartedAt).toBeNull();
+    const claim = await takeover(request("takeover", { clientId: "setup-test-tab" }), { params: Promise.resolve({ id: interviewId }) });
+    expect(claim.status).toBe(200);
+    const opened = await voiceReady(request("voice/ready", { interviewId, clientId: "setup-test-tab" }));
+    expect(opened.status).toBe(200);
+    const { data: clock } = await opened.json();
+    expect(Date.parse(clock.deadlineAt) - Date.parse(clock.startedAt)).toBe(900_000);
   } finally {
     vi.unstubAllEnvs();
     await prisma.user.delete({ where: { id: user.id } });

@@ -26,7 +26,7 @@ export interface Answer {
 
 export interface Interview {
   id: ID;
-  userId: ID;
+  userId?: ID;
   role: string;
   status: InterviewStatus;
   /** Omitted when the voice clock pilot is disabled, null before voice is ready. */

@@ -4,13 +4,14 @@ import { ActiveInterviewError } from "@/lib/errors/ActiveInterviewError";
 import { getLimits, getUsageWindowBounds } from "@/lib/config/limits";
 import { planInterviewStrategy } from "@/lib/interview/strategy";
 import { resumeTextFingerprint } from "../lib/interview/resume-fingerprint";
+import { configuredQuestionBudget } from "../lib/interview/setup-rollout";
 import { VOICE_SESSION_DURATION_MS } from "@/lib/interview/voice-clock";
 import type { StartInterviewInput } from "@/lib/validations/interview-setup";
 
 function getComprehensiveQuestionBudget(): number {
-  const count = Number(process.env.COMPREHENSIVE_INTERVIEW_QUESTION_BUDGET);
+  const count = configuredQuestionBudget();
   // The hybrid contract has one scored opening and 1–19 additional slots.
-  if (process.env.ENABLE_COMPREHENSIVE_INTERVIEW_SETUP !== "true" || !Number.isInteger(count) || count < 2 || count > 20) {
+  if (count === null) {
     throw new Error("COMPREHENSIVE_SETUP_UNAVAILABLE");
   }
   return count;
@@ -56,11 +57,11 @@ export async function createInterviewSession(params: StartInterviewInput & { use
     const activeInterview = await tx.interview.findFirst({
       where: { userId, status: { in: [...ACTIVE_STATUSES] } },
       orderBy: { createdAt: "desc" },
-      select: { id: true, status: true },
+      select: { id: true, status: true, preparationVersion: true, voiceStartedAt: true },
     });
 
     if (activeInterview) {
-      throw new ActiveInterviewError(activeInterview.id, activeInterview.status);
+      throw new ActiveInterviewError(activeInterview.id, activeInterview.status, activeInterview.preparationVersion, activeInterview.voiceStartedAt !== null);
     }
 
     // ── STEP 3: Check the usage limit ────────────────────────────────────

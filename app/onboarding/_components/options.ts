@@ -1,3 +1,5 @@
+import type { OrganizationProfile } from "@/lib/interview/strategy";
+
 /**
  * Onboarding choices. Values match what the rest of the product reads:
  * - experience strings: Profile & Settings (EXPERIENCE_OPTIONS)
@@ -27,6 +29,8 @@ export const DIFFICULTY_OPTIONS: { value: Difficulty; label: string }[] = [
 /** Profile values the form starts from (empty for a brand-new user). */
 export interface OnboardingInitial {
   experience: string;
+  professionalExperienceMonths: string;
+  preferredOrganizationProfile: OrganizationProfile | "";
   targetRole: string;
   /** Not edited here (Profile & Settings owns them); sent back unchanged. */
   githubUrl: string;

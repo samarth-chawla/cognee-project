@@ -5,7 +5,9 @@ import { useInterviewStore } from "@/store/useInterviewStore";
 import { useSettingsStore } from "@/store/useSettingsStore";
 import { API } from "@/lib/utils/constants";
 import { postVoiceMutation } from "../lib/interview/voice-request";
-import type { Answer, Evaluation, Interview } from "@/types";
+import type { ActiveSetup } from "../lib/interview/setup-destination";
+import type { StartInterviewInput } from "../lib/validations/interview-setup";
+import type { Answer, Evaluation, Interview, InterviewQuestion } from "@/types";
 
 /** How long to wait between status polls when an interview is GENERATING. */
 const POLL_INTERVAL_MS = 1_500;
@@ -23,11 +25,7 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-export type InterviewConflict = {
-  interviewId: string;
-  /** DB status of the conflicting interview at the time of the 409. */
-  status: string;
-};
+export type InterviewConflict = ActiveSetup;
 
 /** Client-side orchestration for running an interview. */
 export function useInterview() {
@@ -35,6 +33,7 @@ export function useInterview() {
   const { targetRole, provider } = useSettingsStore();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [retryInterviewId, setRetryInterviewId] = useState<string | null>(null);
 
   /** Set when POST /start returns 409 ACTIVE_INTERVIEW_EXISTS. */
   const [conflict, setConflict] = useState<InterviewConflict | null>(null);
@@ -51,14 +50,25 @@ export function useInterview() {
 
   const clearConflict = useCallback(() => setConflict(null), []);
 
-  const mapGeneratedQuestion = (question: any, index: number) => ({
+  const mapGeneratedQuestion = (question: {
+    id?: string;
+    sequence?: number;
+    type?: InterviewQuestion["type"];
+    category?: string;
+    prompt?: string;
+    displayQuestion?: string;
+    ttsTranscript?: string;
+    expectedPoints?: string[];
+    expectedDiscussion?: string;
+    difficulty?: string;
+  }, index: number): InterviewQuestion => ({
     id: question.id || `generated-${index + 1}`,
     sequence: question.sequence ?? index + 1,
-    type: question.type || question.category?.toLowerCase?.() || "technical",
+    type: question.type || (question.category?.toLowerCase() as InterviewQuestion["type"]) || "technical",
     prompt: question.prompt || question.displayQuestion || "",
     ttsTranscript: question.ttsTranscript || question.prompt || question.displayQuestion || "",
-    expectedPoints: question.expectedDiscussion ? [question.expectedDiscussion] : [],
-    difficulty: question.difficulty?.toLowerCase?.() || "medium",
+    expectedPoints: question.expectedPoints ?? (question.expectedDiscussion ? [question.expectedDiscussion] : []),
+    difficulty: (question.difficulty?.toLowerCase() as InterviewQuestion["difficulty"]) || "medium",
   });
 
   /**
@@ -81,14 +91,16 @@ export function useInterview() {
 
     // ── Abort in-flight start/generate request ───────────────────────────
     abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
 
     const interviewId =
       targetInterviewId ??
-      useInterviewStore.getState().current?.id ??
-      pendingInterviewIdRef.current;
+      pendingInterviewIdRef.current ??
+      useInterviewStore.getState().current?.id;
     pendingInterviewIdRef.current = null;
     setLoading(false);
     setConflict(null);
+    setRetryInterviewId(null);
     reset(); // clear UI immediately — don't await
 
     if (interviewId) {
@@ -106,24 +118,70 @@ export function useInterview() {
     return true;
   }, [reset]);
 
-  /** Create + generate an interview. Resolves to the new interview id on success, else null. */
-  const start = useCallback(async (payload?: any): Promise<string | null> => {
+  const prepare = useCallback(async (interviewId: string, signal: AbortSignal, comprehensive: boolean) => {
+    pendingInterviewIdRef.current = interviewId;
+    if (comprehensive) setRetryInterviewId(interviewId);
+    const response = await fetch("/api/interview/generate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ interviewId }),
+      signal,
+    });
+    const json = await response.json();
+    if (!json.success) {
+      if (json.code === "PREPARATION_RESUME_CHANGED" || response.status === 404) setRetryInterviewId(null);
+      throw new Error(json.error || "Failed to prepare the interview");
+    }
+    if (json.data?.status !== "READY") {
+      setRetryInterviewId(null);
+      throw new Error("This interview is no longer ready to open.");
+    }
+    const questions = Array.isArray(json.data.questions) ? json.data.questions : json.data.currentQuestion ? [json.data.currentQuestion] : [];
+    if (!questions.length) throw new Error("The interview opening could not be loaded.");
+    setRetryInterviewId(null);
+    return interviewId;
+  }, []);
+
+  const retryPreparation = useCallback(async (interviewId: string): Promise<string | null> => {
+    if (abortControllerRef.current) return null;
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
     setLoading(true);
     setError(null);
+    try {
+      return await prepare(interviewId, controller.signal, true);
+    } catch (error) {
+      if (!controller.signal.aborted) setError(error instanceof Error ? error.message : "Failed to prepare the interview");
+      return null;
+    } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+        pendingInterviewIdRef.current = null;
+        setLoading(false);
+      }
+    }
+  }, [prepare]);
+
+  /** Create + generate an interview. Resolves to the new interview id on success, else null. */
+  const start = useCallback(async (payload: StartInterviewInput): Promise<string | null> => {
+    if (abortControllerRef.current) return null;
+    setLoading(true);
+    setError(null);
+    setRetryInterviewId(null);
     const controller = new AbortController();
     abortControllerRef.current = controller;
     try {
       const res = await fetch(API.interview, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ role: targetRole, provider, ...payload }),
+        body: JSON.stringify(payload.mode === "comprehensive" ? payload : { role: targetRole, provider, ...payload }),
         signal: controller.signal,
       });
       const json = await res.json();
 
       // ── 409: active interview exists — show conflict modal, not an error ─
       if (!json.success && json.code === "ACTIVE_INTERVIEW_EXISTS") {
-        setConflict({ interviewId: json.interviewId, status: json.status });
+        setConflict({ interviewId: json.interviewId, status: json.status, preparationVersion: json.preparationVersion, voiceStarted: json.voiceStarted });
         return null;
       }
 
@@ -137,40 +195,14 @@ export function useInterview() {
       // Phase 2 Step 1 returns { interviewId, status: "GENERATING" }.
       // Call the Step 2 API to actually generate questions via Gemini.
       if (json.data?.status === "GENERATING") {
-        pendingInterviewIdRef.current = json.data.interviewId;
-        const genRes = await fetch("/api/interview/generate", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ interviewId: json.data.interviewId }),
-          signal: controller.signal,
-        });
-
-        const genJson = await genRes.json();
-        if (!genJson.success) throw new Error(genJson.error || "Failed to generate questions");
-
-        const generatedQuestions = Array.isArray(genJson.data?.questions)
-          ? genJson.data.questions
-          : genJson.data?.currentQuestion
-            ? [genJson.data.currentQuestion]
-            : [];
-
-        setInterview({
-          id: genJson.data.interviewId,
-          role: targetRole,
-          status: "in_progress" as any,
-          questions: generatedQuestions.map(mapGeneratedQuestion) as any,
-          answers: [],
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        } as any);
-        return genJson.data.interviewId as string;
+        return await prepare(json.data.interviewId, controller.signal, payload.mode === "comprehensive");
       } else {
         pendingInterviewIdRef.current = json.data?.id ?? null;
         setInterview(json.data as Interview);
         return (json.data?.interviewId ?? json.data?.id ?? null) as string | null;
       }
     } catch (e) {
-      if (e instanceof DOMException && e.name === "AbortError") return null; // user cancelled
+      if (controller.signal.aborted) return null;
       setError(e instanceof Error ? e.message : "Failed to start");
       return null;
     } finally {
@@ -178,9 +210,9 @@ export function useInterview() {
         abortControllerRef.current = null;
         pendingInterviewIdRef.current = null;
       }
-      setLoading(false);
+      if (!abortControllerRef.current) setLoading(false);
     }
-  }, [targetRole, provider, setInterview]);
+  }, [targetRole, provider, prepare, setInterview]);
 
   /**
    * Resume an existing active interview WITHOUT creating a new one.
@@ -268,14 +300,14 @@ export function useInterview() {
         setInterview({
           id: data.interviewId,
           role: data.role,
-          status: "in_progress" as any,
+          status: "in_progress",
           voiceClock: data.voiceClock,
           hybridVoice: data.hybridVoice,
           questions: (data.questions ?? []).map(mapGeneratedQuestion),
           answers: [],
           createdAt: data.createdAt,
           updatedAt: new Date().toISOString(),
-        } as any);
+        });
 
         // Advance to the first unanswered question.
         useInterviewStore.getState().setCurrentIndex(data.currentQuestionIndex ?? 0);
@@ -316,17 +348,17 @@ export function useInterview() {
         await resume(json.data.interviewId);
       } else {
         // No active interview found (e.g. cancelled in another tab). Clear local state.
-        setInterview(null as any);
+        setInterview(null);
       }
       // If null: no active interview — fall through to show setup form.
     } catch {
       // Network error or server down — fail silently and show setup form.
-      setInterview(null as any);
+      setInterview(null);
     } finally {
       setIsCheckingActive(false);
       setIsRecovering(false);
     }
-  }, [resume]);
+  }, [resume, setInterview]);
 
   const submitAnswer = useCallback(
     async (answer: Answer) => {
@@ -382,6 +414,8 @@ export function useInterview() {
     isRecovering,
     isCheckingActive,
     start,
+    retryInterviewId,
+    retryPreparation,
     resume,
     recoverActiveInterview,
     clearConflict,

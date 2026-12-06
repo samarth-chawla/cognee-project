@@ -20,6 +20,8 @@ export class ActiveInterviewError extends Error {
   constructor(
     public readonly interviewId: string,
     public readonly status: InterviewStatus,
+    public readonly preparationVersion: number | null = null,
+    public readonly voiceStarted = false,
   ) {
     super("Active interview exists");
     this.name = "ActiveInterviewError";

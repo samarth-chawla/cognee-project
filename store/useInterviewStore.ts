@@ -6,7 +6,7 @@ interface InterviewState {
   current: Interview | null;
   currentIndex: number;
   isRecording: boolean;
-  setInterview: (interview: Interview) => void;
+  setInterview: (interview: Interview | null) => void;
   setCurrentIndex: (i: number) => void;
   next: () => void;
   addAnswer: (answer: Answer) => void;

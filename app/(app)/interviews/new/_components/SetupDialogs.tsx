@@ -4,11 +4,7 @@ import { LoaderCircle } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
-
-export interface InterviewConflict {
-  interviewId: string;
-  status: string;
-}
+import type { ActiveSetup } from "@/lib/interview/setup-destination";
 
 /**
  * POST /start answered 409 ACTIVE_INTERVIEW_EXISTS. Same choices as before:
@@ -26,7 +22,7 @@ export function ConflictDialog({
   onCancelGenerating,
   onCancelAndStart,
 }: {
-  conflict: InterviewConflict | null;
+  conflict: ActiveSetup | null;
   confirming: boolean;
   onConfirmingChange: (confirming: boolean) => void;
   onDismiss: () => void;
@@ -59,22 +55,30 @@ export function ConflictDialog({
   }
 
   if (generating) {
+    const comprehensive = conflict.preparationVersion != null;
     return (
       <Dialog
         open={open}
         onOpenChange={(next) => !next && onDismiss()}
         title="You already have an interview"
-        description="Its questions are still being prepared, so we're opening it for you."
+        description={comprehensive
+          ? "Continue preparing it here or cancel it before starting another."
+          : "Its questions are still being prepared, so we're opening it for you."}
         footer={
+          <>
           <Button variant="danger" onClick={onCancelGenerating}>
             Cancel that interview
           </Button>
+          {comprehensive && <Button variant="primary" onClick={onContinue}>Continue preparation</Button>}
+          </>
         }
       >
+        {!comprehensive && (
         <p role="status" className="flex items-center gap-2 rounded-control bg-sunken px-3 py-2.5 text-small font-medium text-fg">
           <LoaderCircle aria-hidden strokeWidth={2} className="size-4 text-brand motion-safe:animate-spin" />
           Opening your interview
         </p>
+        )}
       </Dialog>
     );
   }

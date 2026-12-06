@@ -12,6 +12,8 @@ import { ROUTES, routeTo } from "@/lib/utils/constants";
 import { ALL_INTERVIEW_TYPES, interviewTypeOptions, matchesInterviewType, normalizeInterviewType, UNRECORDED_INTERVIEW_TYPE, type InterviewType } from "@/lib/utils/interview-type";
 import { cn } from "@/lib/utils";
 import { comparableScores, organizationLabel, reportCohort, type OrganizationProfile } from "@/lib/interview/results-cohort";
+import { experienceMonthsLabel } from "@/lib/interview/setup-fields";
+import { interviewSetupDestination, type ActiveSetup } from "@/lib/interview/setup-destination";
 import type { Report } from "@/types";
 import {
   ACTIVE_STATUS_LABEL,
@@ -88,10 +90,13 @@ export function DashboardHeader({
 }: {
   name: string | null;
   profile: DashboardProfile | null;
-  active: { interviewId: string } | null;
+  active: ActiveSetup | null;
   hasReports: boolean;
 }) {
-  const focus = [profile?.targetRole, ...(profile?.targetCompanies.slice(0, 2) ?? [])].filter(Boolean).join(" · ");
+  const preferences = profile?.comprehensiveSetupAvailable
+    ? [organizationLabel(profile.preferredOrganizationProfile)]
+    : profile?.targetCompanies.slice(0, 2) ?? [];
+  const focus = [profile?.targetRole, ...preferences].filter(Boolean).join(" · ");
 
   return (
     <header className="flex flex-col gap-6 md:flex-row md:items-end md:justify-between">
@@ -117,7 +122,7 @@ export function DashboardHeader({
           </Link>
         )}
         <Link
-          href={active ? routeTo.liveInterview(active.interviewId) : ROUTES.newInterview}
+          href={active ? interviewSetupDestination(active) : ROUTES.newInterview}
           className={buttonVariants({ variant: "primary", size: "lg" })}
         >
           {active ? "Resume interview" : "Start interview"}
@@ -527,9 +532,16 @@ function HighlightList({ title, items, icon, tone }: { title: string; items: str
 
 export function PracticeProfile({ profile }: { profile: DashboardProfile }) {
   const interviewTypes = profile.interviewTypes.map((type) => normalizeInterviewType(type)?.label).filter(Boolean).join(", ");
+  const organization = organizationLabel(profile.preferredOrganizationProfile);
+  const months = profile.professionalExperienceMonths;
+  const experience = months == null ? profile.experience : experienceMonthsLabel(months);
   const rows: { label: string; value: ReactNode; muted?: boolean }[] = [
     { label: "Target role", value: profile.targetRole || "Not set", muted: !profile.targetRole },
-    { label: "Experience", value: profile.experience || "Not set", muted: !profile.experience },
+    { label: "Experience", value: experience || "Not set", muted: !experience },
+    ...(profile.comprehensiveSetupAvailable ? [
+      { label: "Organization", value: organization ?? "Choose for each interview", muted: !organization },
+      { label: "Difficulty", value: "Calibrated from experience" },
+    ] : [
     { label: "Level", value: levelLabel(profile.preferredDifficulty) || "Not set", muted: !profile.preferredDifficulty },
     {
       label: "Companies",
@@ -541,6 +553,7 @@ export function PracticeProfile({ profile }: { profile: DashboardProfile }) {
       value: interviewTypes || "None selected",
       muted: !interviewTypes,
     },
+    ]),
     {
       label: "Resume",
       value: profile.resume ? (

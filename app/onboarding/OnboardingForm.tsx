@@ -9,6 +9,8 @@ import { Button } from "@/components/ui/button";
 import { Field, FieldError, FieldHint, Label } from "@/components/ui/field";
 import { Input, Select } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/feedback";
+import { ExperienceMonthsField, OrganizationPreference } from "@/components/interview/InterviewSetupFields";
+import { experienceMonthsLabel, organizationLabel, parseExperienceMonths } from "@/lib/interview/setup-fields";
 import { sanitizeAppRedirect } from "@/lib/routing/redirect";
 import { ROUTES } from "@/lib/utils/constants";
 import { cn } from "@/lib/utils";
@@ -39,6 +41,8 @@ type StepIndex = 0 | 1 | 2;
 interface Values {
   targetRole: string;
   experience: string;
+  professionalExperienceMonths: string;
+  preferredOrganizationProfile: OnboardingInitial["preferredOrganizationProfile"];
   targetCompanies: string[];
   interviewTypes: string[];
   preferredDifficulty: Difficulty;
@@ -66,10 +70,14 @@ function firstPick(list: string[], value: string) {
   return list.length > 1 && list[0] === value ? "First pick" : undefined;
 }
 
-function validateGoal(values: Values): Errors {
+function validateGoal(values: Values, comprehensive: boolean): Errors {
   const errors: Errors = {};
   if (!values.targetRole.trim()) errors.targetRole = "Enter the role you're preparing for.";
-  if (!values.experience) errors.experience = "Choose your experience level.";
+  if (comprehensive && parseExperienceMonths(values.professionalExperienceMonths) === null) {
+    errors.experience = "Enter a whole number of months, or 0 for no professional experience.";
+  } else if (!comprehensive && !values.experience) {
+    errors.experience = "Choose your experience level.";
+  }
   return errors;
 }
 
@@ -95,10 +103,12 @@ export default function OnboardingForm({
   next,
   initial,
   savedResume,
+  comprehensive = false,
 }: {
   next: string | null;
   initial: OnboardingInitial;
   savedResume: SavedResume | null;
+  comprehensive?: boolean;
 }) {
   const router = useRouter();
   const setStoredTargetRole = useSettingsStore((state) => state.setTargetRole);
@@ -108,6 +118,8 @@ export default function OnboardingForm({
   const [values, setValues] = useState<Values>(() => ({
     targetRole: initial.targetRole,
     experience: initial.experience,
+    professionalExperienceMonths: initial.professionalExperienceMonths,
+    preferredOrganizationProfile: initial.preferredOrganizationProfile,
     targetCompanies: initial.targetCompanies,
     interviewTypes: initial.interviewTypes,
     preferredDifficulty: initial.preferredDifficulty,
@@ -122,6 +134,7 @@ export default function OnboardingForm({
   const actionsRef = useRef<HTMLDivElement>(null);
   const roleRef = useRef<HTMLInputElement>(null);
   const experienceRef = useRef<HTMLSelectElement>(null);
+  const experienceMonthsRef = useRef<HTMLInputElement>(null);
   const movedRef = useRef(false);
   const ids = {
     heading: useId(),
@@ -153,6 +166,8 @@ export default function OnboardingForm({
     status !== "done" &&
     (values.targetRole !== initial.targetRole ||
       values.experience !== initial.experience ||
+      values.professionalExperienceMonths !== initial.professionalExperienceMonths ||
+      values.preferredOrganizationProfile !== initial.preferredOrganizationProfile ||
       values.preferredDifficulty !== initial.preferredDifficulty ||
       values.targetCompanies.join() !== initial.targetCompanies.join() ||
       values.interviewTypes.join() !== initial.interviewTypes.join());
@@ -190,7 +205,8 @@ export default function OnboardingForm({
 
   const update = <K extends keyof Values>(key: K, value: Values[K]) => {
     setValues((current) => ({ ...current, [key]: value }));
-    if (key in errors) setErrors((current) => ({ ...current, [key]: undefined }));
+    const errorKey = key === "professionalExperienceMonths" ? "experience" : key;
+    if (errorKey in errors) setErrors((current) => ({ ...current, [errorKey]: undefined }));
   };
 
   const goTo = (target: StepIndex) => {
@@ -202,10 +218,10 @@ export default function OnboardingForm({
 
   /** Validates step 1 and focuses the first problem. Returns true when valid. */
   const checkGoal = () => {
-    const found = validateGoal(values);
+    const found = validateGoal(values, comprehensive);
     setErrors((current) => ({ ...current, targetRole: found.targetRole, experience: found.experience }));
     if (found.targetRole) roleRef.current?.focus();
-    else if (found.experience) experienceRef.current?.focus();
+    else if (found.experience) (comprehensive ? experienceMonthsRef : experienceRef).current?.focus();
     return !found.targetRole && !found.experience;
   };
 
@@ -215,9 +231,9 @@ export default function OnboardingForm({
   }, []);
 
   async function finish() {
-    if (Object.keys(validateGoal(values)).length > 0) {
+    if (Object.keys(validateGoal(values, comprehensive)).length > 0) {
       goTo(0);
-      setErrors(validateGoal(values));
+      setErrors(validateGoal(values, comprehensive));
       return;
     }
     if (!resume) {
@@ -233,14 +249,21 @@ export default function OnboardingForm({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           targetRole: values.targetRole.trim(),
-          experience: values.experience,
+          ...(comprehensive
+            ? {
+                professionalExperienceMonths: parseExperienceMonths(values.professionalExperienceMonths),
+                preferredOrganizationProfile: values.preferredOrganizationProfile || null,
+              }
+            : {
+                experience: values.experience,
+                preferredDifficulty: values.preferredDifficulty,
+                targetCompanies: values.targetCompanies,
+                interviewTypes: values.interviewTypes,
+              }),
           // Edited in Profile & Settings, not here: sent back unchanged so saving doesn't clear them.
           githubUrl: initial.githubUrl,
           linkedinUrl: initial.linkedinUrl,
           preferredInterviewMode: "VOICE",
-          preferredDifficulty: values.preferredDifficulty,
-          targetCompanies: values.targetCompanies,
-          interviewTypes: values.interviewTypes,
         }),
       });
       const body = await response.json().catch(() => null);
@@ -290,6 +313,7 @@ export default function OnboardingForm({
 
   const current = STEPS[step];
   const saving = status === "saving";
+  const confirmedMonths = parseExperienceMonths(values.professionalExperienceMonths);
 
   return (
     <div className="ds-container pt-6 pb-16 sm:pt-10 lg:pt-16 lg:pb-24">
@@ -347,7 +371,9 @@ export default function OnboardingForm({
                         {item.title}
                         {isDone && <span className="sr-only"> (completed)</span>}
                       </span>
-                      <span className="block text-small text-fg-muted">{item.summary}</span>
+                      <span className="block text-small text-fg-muted">
+                        {comprehensive && index < 2 ? (index === 0 ? "Role and experience" : "Default organization") : item.summary}
+                      </span>
                     </span>
                   </button>
                 </li>
@@ -401,7 +427,7 @@ export default function OnboardingForm({
                 </h2>
                 <p className="mt-1.5 text-body text-fg-muted">
                   {step === 0 && "Tell us what you're preparing for."}
-                  {step === 1 && "What you want to practice, and how demanding it should be."}
+                  {step === 1 && (comprehensive ? "Choose a default for your comprehensive interviews." : "What you want to practice, and how demanding it should be.")}
                   {step === 2 && "Your interviewer asks about the projects and experience in your resume."}
                 </p>
               </div>
@@ -429,6 +455,16 @@ export default function OnboardingForm({
                       {errors.targetRole && <FieldError id={ids.roleError}>{errors.targetRole}</FieldError>}
                     </Field>
 
+                    {comprehensive ? (
+                      <ExperienceMonthsField
+                        value={values.professionalExperienceMonths}
+                        onChange={(value) => update("professionalExperienceMonths", value)}
+                        error={errors.experience}
+                        inputRef={experienceMonthsRef}
+                        required
+                      />
+                    ) : (
+                    <>
                     <Field>
                       <FieldLabel htmlFor={ids.experience} required>
                         Experience
@@ -476,11 +512,17 @@ export default function OnboardingForm({
                         ))}
                       </div>
                     </fieldset>
+                    </>
+                    )}
                   </>
                 )}
 
                 {step === 1 && (
                   <>
+                    {comprehensive ? (
+                      <OrganizationPreference value={values.preferredOrganizationProfile} onChange={(value) => update("preferredOrganizationProfile", value)} />
+                    ) : (
+                    <>
                     <fieldset aria-describedby={ids.typesHint} className="flex flex-col gap-3">
                       <Legend optional>Interview types</Legend>
                       <FieldHint id={ids.typesHint}>Your first pick is preselected. You can switch type for each interview.</FieldHint>
@@ -511,6 +553,8 @@ export default function OnboardingForm({
                         describedBy={ids.difficultyHint}
                       />
                     </fieldset>
+                    </>
+                    )}
 
                     <ul className="flex flex-col gap-3 rounded-control bg-sunken p-4 text-small text-fg-muted sm:p-5">
                       <Note icon={<AudioLines strokeWidth={1.75} className="size-4" />}>
@@ -546,7 +590,12 @@ export default function OnboardingForm({
                       <h3 className="text-small font-semibold text-fg">Review your answers</h3>
                       <dl className="mt-3 divide-y divide-line-subtle rounded-control border border-line">
                         <SummaryRow label="Target role" value={values.targetRole.trim()} onEdit={() => goTo(0)} disabled={saving || uploading} />
-                        <SummaryRow label="Experience" value={values.experience} onEdit={() => goTo(0)} disabled={saving || uploading} />
+                        <SummaryRow label="Experience" value={comprehensive && confirmedMonths !== null ? experienceMonthsLabel(confirmedMonths) : values.experience} onEdit={() => goTo(0)} disabled={saving || uploading} />
+                        {comprehensive ? (
+                          <SummaryRow label="Default organization" value={organizationLabel(values.preferredOrganizationProfile) ?? "Choose for each interview"}
+                            onEdit={() => goTo(1)} disabled={saving || uploading} />
+                        ) : (
+                        <>
                         <SummaryRow
                           label="Companies"
                           value={values.targetCompanies.join(", ") || "None selected"}
@@ -571,6 +620,8 @@ export default function OnboardingForm({
                           onEdit={() => goTo(1)}
                           disabled={saving || uploading}
                         />
+                        </>
+                        )}
                       </dl>
                     </div>
                   </>

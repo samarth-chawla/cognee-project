@@ -54,6 +54,7 @@ export async function POST(request: NextRequest) {
           code: error.code,              // "ACTIVE_INTERVIEW_EXISTS"
           interviewId: error.interviewId,
           status: error.status,          // "PENDING"|"GENERATING"|"READY"|"ONGOING"
+          ...(error.preparationVersion !== null && { preparationVersion: error.preparationVersion, voiceStarted: error.voiceStarted }),
         },
         { status: 409 },
       );

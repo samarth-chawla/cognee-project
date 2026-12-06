@@ -5,6 +5,8 @@ import { redirect } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { getAppUser } from "@/lib/auth/app-user";
 import { sanitizeAppRedirect } from "@/lib/routing/redirect";
+import { experienceMonthsInput, organizationSelection } from "@/lib/interview/setup-fields";
+import { comprehensiveSetupAvailable } from "@/lib/interview/setup-rollout";
 import { ROUTES } from "@/lib/utils/constants";
 import OnboardingForm from "./OnboardingForm";
 import type { Difficulty, OnboardingInitial, SavedResume } from "./_components/options";
@@ -15,6 +17,8 @@ export const metadata: Metadata = {
 
 const EMPTY_PROFILE: OnboardingInitial = {
   experience: "",
+  professionalExperienceMonths: "",
+  preferredOrganizationProfile: "",
   targetRole: "",
   githubUrl: "",
   linkedinUrl: "",
@@ -34,6 +38,8 @@ async function loadSavedSetup(userId: string): Promise<{ initial: OnboardingInit
       where: { userId },
       select: {
         experience: true,
+        professionalExperienceMonths: true,
+        preferredOrganizationProfile: true,
         targetRole: true,
         githubUrl: true,
         linkedinUrl: true,
@@ -53,6 +59,8 @@ async function loadSavedSetup(userId: string): Promise<{ initial: OnboardingInit
     initial: profile
       ? {
           experience: profile.experience ?? "",
+          professionalExperienceMonths: experienceMonthsInput(profile.professionalExperienceMonths),
+          preferredOrganizationProfile: organizationSelection(profile.preferredOrganizationProfile),
           targetRole: profile.targetRole ?? "",
           githubUrl: profile.githubUrl ?? "",
           linkedinUrl: profile.linkedinUrl ?? "",
@@ -93,5 +101,5 @@ export default async function OnboardingPage({
     ? await loadSavedSetup(state.user.id)
     : { initial: EMPTY_PROFILE, resume: null };
 
-  return <OnboardingForm next={nextPath} initial={saved.initial} savedResume={saved.resume} />;
+  return <OnboardingForm next={nextPath} initial={saved.initial} savedResume={saved.resume} comprehensive={comprehensiveSetupAvailable()} />;
 }

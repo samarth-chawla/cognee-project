@@ -6,6 +6,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/feedback";
 import { ROUTES } from "@/lib/utils/constants";
 import { cn } from "@/lib/utils";
+import { VOICE_SESSION_DURATION_MS } from "@/lib/interview/voice-clock";
 
 export interface UsageInfo {
   totalUsed: number;
@@ -108,7 +109,7 @@ export function ResumePanel({ resume }: { resume: ResumeInfo | null }) {
       <PanelTitle
         action={
           <Link
-            href={ROUTES.profile}
+            href={`${ROUTES.profile}#settings-resume`}
             className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-control text-small font-medium text-brand underline-offset-4 hover:text-brand-hover hover:underline focus-ring"
           >
             {resume ? "Replace" : "Upload"}
@@ -145,7 +146,7 @@ const NEXT_STEPS = [
   { icon: FileText, title: "Report", text: "A scored report appears on your dashboard." },
 ];
 
-export function NextStepsPanel() {
+export function NextStepsPanel({ comprehensive = false }: { comprehensive?: boolean }) {
   return (
     <Panel>
       <PanelTitle>What happens next</PanelTitle>
@@ -161,7 +162,9 @@ export function NextStepsPanel() {
                 <span className="text-fg-subtle"> · </span>
                 {step.title}
               </span>
-              <span className="block text-small text-fg-muted">{step.text}</span>
+              <span className="block text-small text-fg-muted">
+                {comprehensive && step.title === "Live interview" ? `Answer out loud for up to ${VOICE_SESSION_DURATION_MS / 60_000} minutes.` : step.text}
+              </span>
             </span>
           </li>
         ))}
@@ -178,7 +181,7 @@ export function GeneratingPanel({
   onCancel,
   navigating,
 }: {
-  summary: string;
+  summary?: string;
   onCancel: () => void;
   /** Questions are ready and the voice check is opening; nothing left to cancel here. */
   navigating: boolean;
@@ -197,7 +200,7 @@ export function GeneratingPanel({
             : "Writing questions from your role, resume, the job description if you added one, and your past interviews."}
         </p>
       </div>
-      <p className="mt-5 rounded-control bg-sunken px-3 py-2 text-small font-medium text-fg">{summary}</p>
+      {summary && <p className="mt-5 rounded-control bg-sunken px-3 py-2 text-small font-medium text-fg">{summary}</p>}
       {!navigating && (
         <Button variant="secondary" onClick={onCancel} className="mt-8">
           Cancel

@@ -1,4 +1,6 @@
 import type { Difficulty } from "../../../onboarding/_components/options";
+import { experienceMonthsInput, organizationSelection, parseExperienceMonths } from "../../../../lib/interview/setup-fields";
+import type { OrganizationProfile } from "../../../../lib/interview/strategy";
 
 /**
  * Form logic for /profile. Pure (relative and type-only imports) so it runs
@@ -12,6 +14,8 @@ import type { Difficulty } from "../../../onboarding/_components/options";
 
 export interface ServerProfile {
   experience: string | null;
+  professionalExperienceMonths: number | null;
+  preferredOrganizationProfile: OrganizationProfile | null;
   githubUrl: string | null;
   linkedinUrl: string | null;
   targetRole: string | null;
@@ -22,12 +26,14 @@ export interface ServerProfile {
 
 export interface DetailsValues {
   experience: string;
+  professionalExperienceMonths?: string;
   githubUrl: string;
   linkedinUrl: string;
 }
 
 export interface PreferenceValues {
   targetRole: string;
+  preferredOrganizationProfile?: OrganizationProfile | "";
   preferredDifficulty: Difficulty;
   targetCompanies: string[];
   interviewTypes: string[];
@@ -37,19 +43,21 @@ export type Errors<T> = Partial<Record<keyof T, string>>;
 
 const list = (value: unknown) => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
 
-export function detailsFrom(profile: Partial<ServerProfile> | null): DetailsValues {
+export function detailsFrom(profile: Partial<ServerProfile> | null, comprehensive = false): DetailsValues {
   return {
     experience: profile?.experience ?? "",
+    ...(comprehensive && { professionalExperienceMonths: experienceMonthsInput(profile?.professionalExperienceMonths) }),
     githubUrl: profile?.githubUrl ?? "",
     linkedinUrl: profile?.linkedinUrl ?? "",
   };
 }
 
 /** Saved values only; nothing is filled in from browser storage or defaults except the level, which the server defaults to MEDIUM. */
-export function preferencesFrom(profile: Partial<ServerProfile> | null): PreferenceValues {
+export function preferencesFrom(profile: Partial<ServerProfile> | null, comprehensive = false): PreferenceValues {
   const level = profile?.preferredDifficulty;
   return {
     targetRole: profile?.targetRole ?? "",
+    ...(comprehensive && { preferredOrganizationProfile: organizationSelection(profile?.preferredOrganizationProfile) }),
     preferredDifficulty: level === "EASY" || level === "HARD" ? level : "MEDIUM",
     targetCompanies: list(profile?.targetCompanies),
     interviewTypes: list(profile?.interviewTypes),
@@ -69,6 +77,11 @@ function isWebUrl(value: string) {
 
 export function validateDetails(values: DetailsValues): Errors<DetailsValues> {
   const errors: Errors<DetailsValues> = {};
+  if (values.professionalExperienceMonths !== undefined && parseExperienceMonths(values.professionalExperienceMonths) === null) {
+    if (values.professionalExperienceMonths.trim() || !values.experience) {
+      errors.professionalExperienceMonths = "Enter a whole number of months, or 0 for no professional experience.";
+    }
+  }
   if (values.githubUrl.trim() && !isWebUrl(values.githubUrl.trim())) errors.githubUrl = "Enter a full link starting with https://";
   if (values.linkedinUrl.trim() && !isWebUrl(values.linkedinUrl.trim())) errors.linkedinUrl = "Enter a full link starting with https://";
   return errors;
@@ -81,7 +94,9 @@ export function validatePreferences(values: PreferenceValues): Errors<Preference
 /** The server rejects an empty experience, so it is left out until one is chosen. */
 export function detailsPayload(values: DetailsValues) {
   return {
-    ...(values.experience ? { experience: values.experience } : {}),
+    ...(values.professionalExperienceMonths === undefined
+      ? (values.experience ? { experience: values.experience } : {})
+      : { professionalExperienceMonths: parseExperienceMonths(values.professionalExperienceMonths) }),
     githubUrl: values.githubUrl.trim(),
     linkedinUrl: values.linkedinUrl.trim(),
   };
@@ -90,9 +105,13 @@ export function detailsPayload(values: DetailsValues) {
 export function preferencesPayload(values: PreferenceValues) {
   return {
     targetRole: values.targetRole.trim(),
-    preferredDifficulty: values.preferredDifficulty,
-    targetCompanies: values.targetCompanies,
-    interviewTypes: values.interviewTypes,
+    ...(values.preferredOrganizationProfile === undefined
+      ? {
+          preferredDifficulty: values.preferredDifficulty,
+          targetCompanies: values.targetCompanies,
+          interviewTypes: values.interviewTypes,
+        }
+      : { preferredOrganizationProfile: values.preferredOrganizationProfile || null }),
   };
 }
 

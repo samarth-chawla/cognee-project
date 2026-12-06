@@ -44,17 +44,18 @@ async function loadProfile(): Promise<LoadedProfile> {
   const response = await fetch("/api/user/profile", { cache: "no-store" });
   const body = await response.json().catch(() => null);
   if (!response.ok || !body?.success || !body.data?.user) throw new Error(`profile ${response.status}`);
-  const { user, profile, latestResume } = body.data as {
+  const { user, profile, latestResume, comprehensiveSetupAvailable } = body.data as {
     user: { id: string; email: string; fullName: string | null };
     profile: Partial<ServerProfile> | null;
     latestResume: { originalFileName: string; pageCount: number; uploadedAt: string } | null;
+    comprehensiveSetupAvailable?: boolean;
   };
   return {
     userId: user.id,
     fullName: user.fullName ?? "",
     email: user.email ?? "",
-    details: detailsFrom(profile),
-    preferences: preferencesFrom(profile),
+    details: detailsFrom(profile, comprehensiveSetupAvailable),
+    preferences: preferencesFrom(profile, comprehensiveSetupAvailable),
     resume: latestResume
       ? { fileName: latestResume.originalFileName, pages: latestResume.pageCount, uploadedAt: latestResume.uploadedAt }
       : null,
@@ -245,7 +246,9 @@ export default function ProfilePage() {
               <SettingsSection
                 id="settings-preferences"
                 title="Interview preferences"
-                description="Saved to your account. Interview setup starts from your role, level, first company and first type."
+                description={ready.preferences.preferredOrganizationProfile !== undefined
+                  ? "Interview setup starts from your saved role and default organization."
+                  : "Saved to your account. Interview setup starts from your role, level, first company and first type."}
               >
                 <PreferencesForm
                   initial={ready.preferences}
