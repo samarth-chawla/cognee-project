@@ -1,13 +1,13 @@
 # B4 interview pilot handoff
 
-Test the interview flow on your machine using `codex/interview-b4`. The pilot code at `4429efb` passed 231 automated tests, and the signed-in smoke test reached live voice and saved an answer. The main handoff is to finish an interview, verify its report, and confirm that Cognee findings carry into the next interview.
+Test the interview flow on your machine using the integrated `Development` branch. PR #5 merged B4 after a signed-in Startup interview completed and its report was generated successfully on retry. The main handoff is to verify question relevance, adaptive voice, Cognee findings in the next interview, and the remaining B4 release checks.
 
 ## 1. Check out the test branch
 
-From your fork's checkout in PowerShell, fetch the published B4 branch and switch to a local test branch.
+From your fork's checkout in PowerShell, fetch the integrated Development branch and switch to a local test branch.
 
 ```powershell
-git fetch https://github.com/samarth-chawla/cognee-project.git codex/interview-b4
+git fetch https://github.com/samarth-chawla/cognee-project.git Development
 git switch -c b4-test FETCH_HEAD
 git rev-parse --short HEAD
 ```
@@ -51,7 +51,7 @@ Use `localhost` for the app URL. The numeric loopback hostname caused a Clerk re
 ## 4. Run the signed-in interview checks
 
 1. Sign in with a test account. Complete onboarding and upload a test PDF résumé if prompted.
-2. Choose **Comprehensive**, select **Mid-scale** and a role, and pass the mic check. Confirm the timer starts when the voice session is ready.
+2. Choose **Comprehensive**, select **Startup** and **Frontend Development Intern**, and pass the mic check. Confirm the timer starts when the voice session is ready. With the four-question pilot budget, verify that the opening tests rendering, another question tests accessibility, and ownership questions concern frontend engineering decisions. Repeat with Mid-scale or MNC and another technical role.
 3. Give a clear answer and check whether the follow-up relates to it. Use **Skip** on another question and check that the next question is usable. Test interruption and reconnect, and confirm reconnect preserves the current question and timer.
 4. Finish the interview or select **End interview** and then **End and get report**. Confirm the report opens, refers to the questions that were actually asked, and leaves skipped or unasked topics unscored.
 5. Start another comprehensive interview for the same role. Check whether preparation recalls a specific assessed finding from the first interview, where the first report had evidence to save.
@@ -61,4 +61,4 @@ Use `localhost` for the app URL. The numeric loopback hostname caused a Clerk re
 
 Record the commit, scenario, and pass or fail. For failures, include the steps, expected result, and actual result. Record any measured response delay, early cutoffs, fallback use, transcript and report alignment, and available billing data. Note which checks used real providers and which used mocks.
 
-Send the results to Samarth. Review failures together, then open or merge the B4 PR into `Development` after verification passes. See the [full B4 checklist](OWNER_B_IMPLEMENTATION_PLAN.md#b4-verify-integration-and-release-readiness) for report retries, rollback, and release checks.
+Send the results to Samarth, review any failures together, and use follow-up PRs into `Development` for corrections. See the [full B4 checklist](OWNER_B_IMPLEMENTATION_PLAN.md#b4-verify-integration-and-release-readiness) for report retries, rollback, and release checks. Keep production enrollment gated until both owners have reviewed the live results.
