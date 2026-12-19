@@ -44,7 +44,7 @@ For final integration, Owner A uses the existing [synthetic `READY` fixture](../
 
 ## B4. Verify integration and release readiness
 
-Owner A runs B4 after completing setup and preparation. Signed-in local voice verification has started. The full report and memory handoff and the isolated staging run are pending. The merge verification used synthetic fixtures, mocked providers and local Docker persistence.
+Owner A runs B4 after completing setup and preparation. A signed-in local interview and report delivery have passed. Live memory recall and the remaining isolated staging checks are pending. The merge verification used synthetic fixtures, mocked providers and local Docker persistence.
 
 1. In isolated staging, open a newly prepared interview on a real device as a signed-in user. Use live Deepgram, Gemini and Cognee. Cover adaptive questions, prepared fallbacks for quiet candidates, optional unscored discussion when coverage and time allow, interruption, reconnect or takeover, and deadline expiry.
 2. Verify the worker and report against the exact spoken questions and assessed evidence. Verify the Cognee write and recalled findings in the next interview. Run a legacy session and legacy queued report through the same build. Exercise report-job failures and retries.
@@ -59,3 +59,5 @@ Owner A runs B4 after completing setup and preparation. Signed-in local voice ve
 - A standalone live Gemini request returned valid JSON from `gemini-2.5-flash-lite` using synthetic input. The loopback pilot served the Clerk sign-in redirect with a four-question budget and the isolated local database configured.
 - Run the local Next.js pilot with `--hostname localhost` and open `http://localhost:3004/interviews/new`. Binding to the numeric loopback address caused a self-rewrite when Next.js normalized the Clerk request URL to `localhost`.
 - The signed-in local smoke test saved a résumé, prepared a Mid-scale interview with live Gemini, opened a Deepgram connection with a 900-second timer, saved one answer and committed a prepared backup. The 37-second session was cancelled, so it produced no report or Cognee write.
+- On 19 December 2026, a signed-in Startup interview completed in 135 seconds with three answered turns and one skipped turn. After correcting the report rubric eligibility and accepting the equivalent array response from Gemini, its saved report matched all three assessed questions and kept the skipped turn unscored. The report job completed on retry. The Cognee write timed out, so live recall and billing reconciliation are still pending.
+- The report fixes passed the production build and all 233 automated tests against disposable local PostgreSQL with mocked providers.

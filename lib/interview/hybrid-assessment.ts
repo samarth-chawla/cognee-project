@@ -63,7 +63,7 @@ const responseSchema = z.object({ turns: z.array(turnSchema).max(20) }).strict()
 
 const technicalCategories = new Set([
   "development", "practical development", "dsa", "data structures and algorithms", "technical", "fundamentals", "coding fundamentals",
-  "cs fundamentals", "coding", "system design", "architecture", "operations", "security", "reliability", "security and reliability",
+  "cs fundamentals", "coding", "system design", "architecture", "operations", "security", "reliability", "security and reliability", "security reliability",
 ]);
 const behavioralCategories = new Set(["behavioral", "behavioural", "ownership", "business impact", "behavioral judgment"]);
 const normalizeCategory = (category: string) => category.toLowerCase().replace(/[-_]/g, " ").replace(/\s+/g, " ").trim();
@@ -77,16 +77,16 @@ export const hybridEvaluationPrompt = `Evaluate the current interview evidence. 
 For each provided sequence, assess only what its answer demonstrates against the exact question, skill and difficulty.
 For verbal algorithms consider approach, complexity, correctness and edge cases when the question calls for them.
 For architecture consider trade-offs supported by the answer. Judge communication from the clarity of the explanation.
-Do not infer confidence or speaking delivery from text. Only provide a problem solving score for a technical turn with reasoning evidence.
+Do not infer confidence or speaking delivery from text. Only provide a problem solving score for a technical turn with reasoning evidence. Set problemSolvingScore to null for ownership, behavioral, and other nontechnical turns.
 Use a 0–100 score for assessed evidence and short actionable feedback tied to a verbatim transcript quote.
 Put the quote only in evidenceQuote. Keep feedback a paraphrased observation without personal details.
 Use insufficient_evidence when the answer does not support a fair evaluation. A short, concrete answer can be sufficient.
-Return JSON only. Return exactly one result per input sequence. Use one of these shapes per turn:
+Return a JSON object with a single turns array. Return exactly one result per input sequence. Use one of these shapes per turn:
 {"turns":[{"sequence":1,"status":"assessed","evidenceQuote":"verbatim excerpt","feedback":"brief feedback","score":75,"communicationScore":null,"problemSolvingScore":null},
 {"sequence":2,"status":"insufficient_evidence"}]}`;
 
 export function evaluateHybridAssessment(input: AssessmentInput, output: unknown): Omit<Evaluation, "id" | "interviewId" | "createdAt"> {
-  const { turns } = responseSchema.parse(output);
+  const { turns } = responseSchema.parse(Array.isArray(output) ? { turns: output } : output);
   const evidenceBySequence = new Map(input.evidence.map((entry) => [entry.sequence, entry]));
   const bySequence = new Map(turns.map((turn) => [turn.sequence, turn]));
   if (turns.length !== evidenceBySequence.size || bySequence.size !== turns.length || turns.some((turn) => !evidenceBySequence.has(turn.sequence))) {
@@ -111,8 +111,6 @@ export function evaluateHybridAssessment(input: AssessmentInput, output: unknown
     if (technicalCategories.has(category)) {
       technical.push(result.score);
       if (result.problemSolvingScore !== null) problemSolving.push(result.problemSolvingScore);
-    } else if (result.problemSolvingScore !== null) {
-      throw new Error("Problem solving score outside the hybrid rubric");
     }
     if (behavioralCategories.has(category)) behavioral.push(result.score);
     if (result.communicationScore !== null) communication.push(result.communicationScore);

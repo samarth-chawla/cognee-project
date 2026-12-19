@@ -174,12 +174,40 @@ describe("interview evaluation", () => {
     expect(result).toMatchObject({ overallScore: null, technicalScore: 0, behavioralScore: null, problemSolvingScore: null });
   });
 
+  it("preserves valid ownership feedback and excludes its ineligible problem solving score", async () => {
+    mocks.findFirst.mockResolvedValue({ role: "Backend Engineer", questions: completedHybrid, answer: { answers: { answers: hybridAnswers } } });
+    mocks.geminiComplete.mockResolvedValueOnce({ text: JSON.stringify({ turns: [
+      hybridResults[0], { ...hybridResults[1], problemSolvingScore: 50 },
+    ] }) });
+    const result = await evaluateInterview({ interviewId: "hybrid-fixture", userId: "candidate-fixture" });
+    expect(result).toMatchObject({ overallScore: 80, behavioralScore: 70, problemSolvingScore: 90 });
+    expect(result.assessment?.turns[3]).toMatchObject({ status: "assessed", score: 70 });
+  });
+
+  it("includes canonical security and reliability questions in the technical rubric", async () => {
+    const plan = {
+      ...completedHybrid,
+      questions: completedHybrid.questions.map((question) => question.sequence === 1
+        ? { ...question, category: "SECURITY_RELIABILITY" } : question),
+    };
+    mocks.findFirst.mockResolvedValue({ role: "Backend Engineer", questions: plan, answer: { answers: { answers: hybridAnswers } } });
+    mocks.geminiComplete.mockResolvedValueOnce({ text: JSON.stringify({ turns: hybridResults }) });
+    const result = await evaluateInterview({ interviewId: "hybrid-fixture", userId: "candidate-fixture" });
+    expect(result).toMatchObject({ technicalScore: 90, problemSolvingScore: 90 });
+  });
+
+  it("validates a model response containing a bare array of assessment turns", async () => {
+    mocks.findFirst.mockResolvedValue({ role: "Backend Engineer", questions: completedHybrid, answer: { answers: { answers: hybridAnswers } } });
+    mocks.geminiComplete.mockResolvedValueOnce({ text: JSON.stringify(hybridResults) });
+    const result = await evaluateInterview({ interviewId: "hybrid-fixture", userId: "candidate-fixture" });
+    expect(result).toMatchObject({ overallScore: 80, technicalScore: 90, behavioralScore: 70 });
+  });
+
   it.each([
     [{ ...hybridResults[0], evidenceQuote: "unrelated quote" }, hybridResults[1]],
     [{ ...hybridResults[0], score: 101 }, hybridResults[1]],
     [hybridResults[0], hybridResults[0]],
     [hybridResults[0], { ...hybridResults[1], sequence: 5 }],
-    [hybridResults[0], { ...hybridResults[1], problemSolvingScore: 50 }],
   ])("rejects unsupported, fabricated or out-of-range model data %#", async (...turns) => {
     mocks.findFirst.mockResolvedValue({ role: "Backend Engineer", questions: completedHybrid, answer: { answers: { answers: hybridAnswers } } });
     mocks.geminiComplete.mockResolvedValueOnce({ text: JSON.stringify({ turns }) });
