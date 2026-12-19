@@ -60,7 +60,7 @@ const batchSchema = z.object({
 }).strict();
 
 export function prepareHybridEnvelope(setup: PreparationSetup, evidence: PreparationEvidence[], data: unknown) {
-  const parsed = batchSchema.safeParse(data);
+  const parsed = batchSchema.safeParse(Array.isArray(data) ? { questions: data } : data);
   const slots = setup.strategy.slots;
   if (!parsed.success || parsed.data.questions.length !== slots.length) return null;
 
@@ -142,15 +142,36 @@ const fallbackQuestions = {
   ],
 } satisfies Record<(typeof ASSESSMENT_CATEGORIES)[number], string[]>;
 
+const frontendFallbackQuestions: Readonly<Record<string, string>> = {
+  rendering: "What would make a frontend component render again after its state changes?",
+  accessibility: "How would you make a custom dropdown usable with a keyboard?",
+  "browser-performance": "How would you investigate a page that takes a long time to become interactive?",
+  "api-integration": "How would you display loading and error states while fetching data for a page?",
+  "state-management": "How would you decide whether state belongs in one component or needs to be shared with other components?",
+  "browser-execution": "What happens when a long-running JavaScript operation blocks the browser's main thread?",
+  "project-implementation": "How would you turn a design for a responsive page into reusable components?",
+  debugging: "How would you debug a component that shows stale data after a user action?",
+  testing: "How would you test that a form shows validation errors when a user submits invalid input?",
+  prioritization: "How would you choose which frontend bugs to fix first before releasing a feature?",
+  collaboration: "How would you work with a backend developer to resolve an API response that breaks the frontend?",
+  delivery: "How would you verify that a frontend feature is ready to release?",
+  "business-impact": "How would you measure whether improving a slow checkout page helped users?",
+  leadership: "How would you help a teammate resolve an accessibility issue in a shared component?",
+  "component-design": "How would you split a complex page into components so that each has a clear responsibility?",
+  authentication: "How would you handle an expired login session while a user is filling out a form?",
+  "input-validation": "What would you validate in the browser before sending a form to the server?",
+};
+
 export function prepareFallbackEnvelope(setup: PreparationSetup) {
   // The curated questions cover early and intermediate depth. Other setups need a batch.
   const counts = new Map<string, number>();
   const questions = setup.strategy.slots.map(({ sequence, category, intent }) => {
     const index = counts.get(category) ?? 0;
     counts.set(category, index + 1);
+    const frontendQuestion = setup.strategy.roleFamily === "FRONTEND" ? frontendFallbackQuestions[intent] : undefined;
     return {
       sequence, category, intent, difficulty: "EASY", skill: intent.replaceAll("-", " "),
-      text: fallbackQuestions[category][index], expectedDiscussion: null, referenceId: null,
+      text: frontendQuestion ?? fallbackQuestions[category][index], expectedDiscussion: null, referenceId: null,
     };
   });
   return prepareHybridEnvelope(setup, [], { questions });

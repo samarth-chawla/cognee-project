@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { preparedBatchFixture, preparedReadyFixture, preparedSetupFixture } from "./__fixtures__/prepared-ready";
 import { chooseHybridConversationQuestion, chooseHybridQuestion, readHybridVoicePlan } from "./hybrid-voice";
-import { prepareFallbackEnvelope, prepareHybridEnvelope } from "./prepared-interview";
+import { prepareFallbackEnvelope, prepareHybridEnvelope, preparationSetupSchema } from "./prepared-interview";
+import { planInterviewStrategy } from "./strategy";
 
 describe("prepared interview handoff", () => {
   it("hands the opening and backup to the existing voice runtime", () => {
@@ -45,6 +46,30 @@ describe("prepared interview handoff", () => {
 
   it("provides validated curated questions at supported depth", () => {
     expect(readHybridVoicePlan(prepareFallbackEnvelope(preparedSetupFixture))).not.toBeNull();
+  });
+
+  it("keeps the four-slot Startup frontend fallback relevant to its planned skills", () => {
+    const setup = preparationSetupSchema.parse({
+      ...preparedSetupFixture,
+      questionBudget: 4,
+      strategy: planInterviewStrategy({
+        organizationProfile: "STARTUP", role: "Frontend Development Intern", questionBudget: 4,
+      }),
+    });
+    const plan = readHybridVoicePlan(prepareFallbackEnvelope(setup));
+    expect(plan?.questions[0]).toMatchObject({ skill: "rendering", displayQuestion: expect.stringContaining("component render") });
+    expect(plan?.voicePlan.slots).toHaveLength(3);
+    expect(plan?.voicePlan.slots[0]).toMatchObject({ skill: "prioritization", backup: { text: expect.stringContaining("frontend bugs") } });
+    expect(plan?.voicePlan.slots[1]).toMatchObject({ skill: "accessibility", backup: { text: expect.stringContaining("keyboard") } });
+    expect(plan?.voicePlan.slots[2]).toMatchObject({ skill: "collaboration", backup: { text: expect.stringContaining("frontend") } });
+  });
+
+  it("accepts a provider's bare question array through the same validation", () => {
+    const questions = preparedBatchFixture.questions.map((question) => ({ ...question, referenceId: null }));
+    expect(prepareHybridEnvelope(preparedSetupFixture, [], questions)).toEqual(
+      prepareHybridEnvelope(preparedSetupFixture, [], { questions }),
+    );
+    expect(prepareHybridEnvelope(preparedSetupFixture, [], [{ ...questions[0], sequence: 9 }, questions[1]])).toBeNull();
   });
 
   it("prepares an optional unscored conversation for an engaged candidate with time left", () => {
