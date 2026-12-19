@@ -4,6 +4,7 @@ import { expect, it, vi } from "vitest";
 import { preparedBatchFixture, technicalPreparedFixture } from "../../../../lib/interview/__fixtures__/prepared-ready";
 import { INTERVIEW_PREPARATION_TIMEOUT_MS, RESUME_BRIEF_TIMEOUT_MS } from "../../../../lib/ai/gemini-deadline";
 import { readHybridVoicePlan } from "../../../../lib/interview/hybrid-voice";
+import { prepareHybridAssessment } from "../../../../lib/interview/hybrid-assessment";
 import { comprehensiveStartRequest } from "../../../../lib/interview/setup-fields";
 import { interviewSetupDestination } from "../../../../lib/interview/setup-destination";
 
@@ -28,7 +29,8 @@ vi.mock("@/lib/ai/questionGenerator", () => ({ generateInterviewQuestions: gener
 vi.mock("@/services/interview.service", () => import("../../../../services/interview.service"));
 vi.mock("@/services/questionGenerator.service", () => import("../../../../services/questionGenerator.service"));
 vi.mock("@/services/voiceInterview.service", () => import("../../../../services/voiceInterview.service"));
-vi.mock("@/services/answer.service", () => ({ saveInterviewAnswer: vi.fn() }));
+vi.mock("@/services/answer.service", () => import("../../../../services/answer.service"));
+vi.mock("@/services/interviewClosure.service", () => import("../../../../services/interviewClosure.service"));
 vi.mock("../../../../services/promptBuilder.service", () => ({ prepareInterviewPrompt: preparePrompt }));
 vi.mock("../../../../services/cognee.service", () => ({ recallCandidateMemory: recall }));
 vi.mock("../../../../lib/ai/gemini", () => ({ geminiComplete: summarizeResume, geminiCompleteWithUsage: prepareBatch }));
@@ -304,7 +306,7 @@ it.runIf(process.env.RUN_LOCAL_PREPARATION_TEST === "true")(
 it.runIf(process.env.RUN_LOCAL_PREPARATION_TEST === "true").each([
   ["MID_SCALE", ["PRACTICAL_DEVELOPMENT", "DSA"]],
   ["MNC", ["DSA", "FUNDAMENTALS", "SYSTEM_DESIGN"]],
-] as const)("persists and reloads a voice-ready %s interview", async (organizationProfile, requiredCategories) => {
+] as const)("prepares and completes a %s interview after rollback of new starts", async (organizationProfile, requiredCategories) => {
   const url = new URL(process.env.DATABASE_URL ?? "");
   if (url.hostname !== "127.0.0.1" || url.port !== "55432" || url.pathname !== "/clutchly_owner_b") {
     throw new Error("The disposable local test database is required for this test");
@@ -315,6 +317,7 @@ it.runIf(process.env.RUN_LOCAL_PREPARATION_TEST === "true").each([
   const { POST: takeover } = await import("../[id]/takeover/route");
   const { POST: voiceReady } = await import("../voice/ready/route");
   const { prisma } = await import("../../../../lib/db/prisma");
+  const { commitHybridVoiceTurn } = await import("../../../../services/hybridVoice.service");
   const { strategy, batch } = technicalPreparedFixture(organizationProfile);
   const key = randomUUID();
   const user = await prisma.user.create({ data: { clerkId: key, email: `${key}@example.test` } });
@@ -334,13 +337,19 @@ it.runIf(process.env.RUN_LOCAL_PREPARATION_TEST === "true").each([
     summarizeResume.mockResolvedValue(JSON.stringify({ entries: [{ kind: "project", summary: source, anchor: source }] }));
     recall.mockResolvedValue({ assessedFindings: [] });
     prepareBatch.mockClear();
-    prepareBatch.mockResolvedValueOnce({ text: JSON.stringify(batch), model: "test", inputTokens: 20, outputTokens: 10, totalTokens: 30 });
+    const conversationPrompt = "What would you change if you built that import pipeline again?";
+    prepareBatch.mockResolvedValueOnce({
+      text: JSON.stringify({ ...batch, conversationPrompt }), model: "test", inputTokens: 20, outputTokens: 10, totalTokens: 30,
+    });
 
-    const startReply = await start(request("start", comprehensiveStartRequest({
+    const payload = comprehensiveStartRequest({
       role: strategy.role, organizationProfile, experienceMonths: " 36 ", jobDescription: " ",
-    })));
+    });
+    const startReply = await start(request("start", payload));
     expect(startReply.status).toBe(200);
     const { data: { interviewId } } = await startReply.json();
+    vi.stubEnv("ENABLE_COMPREHENSIVE_INTERVIEW_SETUP", "false");
+    expect((await start(request("start", payload))).status).toBe(503);
     const generateReply = await generate(request("generate", { interviewId }));
     expect(generateReply.status).toBe(200);
     const generated = await generateReply.json();
@@ -369,12 +378,40 @@ it.runIf(process.env.RUN_LOCAL_PREPARATION_TEST === "true").each([
     expect(interviewSetupDestination({ interviewId, status: stored.status, preparationVersion: stored.preparationVersion ?? undefined }))
       .toBe(`/interviews/check?interview=${interviewId}`);
     expect(stored.voiceStartedAt).toBeNull();
-    const claim = await takeover(request("takeover", { clientId: "setup-test-tab" }), { params: Promise.resolve({ id: interviewId }) });
+    const clientId = "setup-test-tab";
+    const claim = await takeover(request("takeover", { clientId }), { params: Promise.resolve({ id: interviewId }) });
     expect(claim.status).toBe(200);
-    const opened = await voiceReady(request("voice/ready", { interviewId, clientId: "setup-test-tab" }));
+    const opened = await voiceReady(request("voice/ready", { interviewId, clientId }));
     expect(opened.status).toBe(200);
     const { data: clock } = await opened.json();
     expect(Date.parse(clock.deadlineAt) - Date.parse(clock.startedAt)).toBe(900_000);
+
+    const answer = {
+      interviewId, userId: user.id, clientId,
+      answerStatus: "answered" as const,
+      transcript: "I tested import retries by replaying the same upload and verifying the output.",
+    };
+    for (let sequence = 1; sequence < strategy.slots.length; sequence++) {
+      const result = await commitHybridVoiceTurn({ ...answer, sequence });
+      expect(result).toMatchObject({ status: "ok", saved: true, turn: {
+        stage: "assessment", nextQuestion: { sequence: sequence + 1, displayQuestion: batch.questions[sequence].text },
+      } });
+    }
+    const open = await commitHybridVoiceTurn({ ...answer, sequence: strategy.slots.length });
+    expect(open).toMatchObject({ status: "ok", turn: {
+      stage: "conversation", nextQuestion: { sequence: strategy.slots.length + 1, displayQuestion: conversationPrompt },
+    } });
+    const close = await commitHybridVoiceTurn({ ...answer, sequence: strategy.slots.length + 1 });
+    expect(close).toMatchObject({ status: "ok", turn: { done: true, nextQuestion: null } });
+    const completed = await prisma.interview.findUniqueOrThrow({
+      where: { id: interviewId }, include: { answer: true, reportGenerationJob: true },
+    });
+    expect(completed).toMatchObject({ status: "COMPLETED", reportGenerationJob: { status: "PENDING" } });
+    const completedPlan = readHybridVoicePlan(completed.questions);
+    if (!completedPlan) throw new Error("Expected the committed voice plan");
+    expect(completedPlan.questions.at(-1)).toMatchObject({ displayQuestion: conversationPrompt, scored: false });
+    expect(prepareHybridAssessment(completedPlan, completed.answer?.answers).evidence.map(({ question }) => question))
+      .toEqual(batch.questions.map(({ text }) => text));
   } finally {
     vi.unstubAllEnvs();
     await prisma.user.delete({ where: { id: user.id } });

@@ -29,7 +29,7 @@ import { API } from "@/lib/utils/constants";
 import { FRIENDLY } from "@/lib/utils/messages";
 import type { VoiceQuestion } from "@/services/voiceInterview.service";
 import type { HybridSlotContext, HybridVoiceSnapshot, HybridVoiceStage } from "@/lib/interview/hybrid-voice";
-import { HYBRID_ANSWER_GRACE_MS, HYBRID_CLOSING_MS, voiceClockRemainingMs, type VoiceSessionClock } from "../lib/interview/voice-clock";
+import { HYBRID_CLOSING_MS, voiceClockRemainingMs, type VoiceSessionClock } from "../lib/interview/voice-clock";
 import { postVoiceMutation } from "../lib/interview/voice-request";
 import {
   buildVoiceAgentTransitionLog,
@@ -205,6 +205,9 @@ export function useVoiceAgent(): UseVoiceAgentReturn {
   const hybridVoiceRef = useRef<HybridVoiceSnapshot | undefined>(undefined);
   const clockRegistrationRef = useRef<Promise<boolean> | null>(null);
   const clockTickerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const deadlineTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hybridDeadlineRef = useRef<number | null>(null);
+  const voiceCutOffRef = useRef(false);
   /** True once the user has spoken at least one word for the current question. */
   const userHasSpokenRef = useRef<boolean>(false);
   const expectedAgentSpeechRef = useRef<number>(0);
@@ -252,13 +255,12 @@ export function useVoiceAgent(): UseVoiceAgentReturn {
 
   const clearClockTicker = useCallback(() => {
     if (clockTickerRef.current) clearInterval(clockTickerRef.current);
+    if (deadlineTimerRef.current) clearTimeout(deadlineTimerRef.current);
     clockTickerRef.current = null;
+    deadlineTimerRef.current = null;
   }, []);
 
-  const cleanup = useCallback(() => {
-    log("cleanup()");
-    clearTurnTimers();
-    clearClockTicker();
+  const stopVoiceTransport = useCallback((connection: AgentConnection | null) => {
     if (keepAliveRef.current) {
       clearInterval(keepAliveRef.current);
       keepAliveRef.current = null;
@@ -267,9 +269,32 @@ export function useVoiceAgent(): UseVoiceAgentReturn {
     micRef.current = null;
     playerRef.current?.dispose();
     playerRef.current = null;
+    connection?.close();
+    setAudioBlocked(false);
+  }, []);
+
+  const hybridDeadlineReached = useCallback(() => {
+    const deadline = hybridDeadlineRef.current;
+    return deadline !== null && performance.now() >= deadline;
+  }, []);
+
+  const cutOffVoice = useCallback(() => {
+    if (voiceCutOffRef.current) return;
+    voiceCutOffRef.current = true;
+    clearTurnTimers();
+    // Keep the connection identity until cleanup so an in-flight answer can settle.
+    stopVoiceTransport(connRef.current);
+  }, [clearTurnTimers, stopVoiceTransport]);
+
+  const cleanup = useCallback(() => {
+    log("cleanup()");
+    clearTurnTimers();
+    clearClockTicker();
     const connection = connRef.current;
     connRef.current = null;
-    connection?.close();
+    stopVoiceTransport(voiceCutOffRef.current ? null : connection);
+    voiceCutOffRef.current = false;
+    hybridDeadlineRef.current = null;
     advancingRef.current = false;
     agentSpeakingRef.current = false;
     pendingFunctionRef.current = null;
@@ -290,8 +315,7 @@ export function useVoiceAgent(): UseVoiceAgentReturn {
       document.removeEventListener("keydown", gestureHandlerRef.current, true);
       gestureHandlerRef.current = null;
     }
-    setAudioBlocked(false);
-  }, [clearTurnTimers, clearClockTicker]);
+  }, [clearTurnTimers, clearClockTicker, stopVoiceTransport]);
 
   const stop = useCallback(() => {
     log("stop() called");
@@ -516,7 +540,8 @@ export function useVoiceAgent(): UseVoiceAgentReturn {
           0,
           Math.round((Date.now() - turnStartRef.current) / 1000)
         );
-        const answerStatus = trigger === "time_limit" ? "time_limit" : trigger === "skip" ? "skipped" : transcript ? "answered" : "no_response";
+        const timedOut = trigger === "time_limit" || hybridDeadlineReached();
+        const answerStatus = timedOut ? "time_limit" : trigger === "skip" ? "skipped" : transcript ? "answered" : "no_response";
         const body = {
           interviewId: interviewIdRef.current,
           sequence,
@@ -533,7 +558,7 @@ export function useVoiceAgent(): UseVoiceAgentReturn {
             clientId: useInterviewStore.getState().clientId,
             answerStatus,
             transcript: answerStatus === "answered" ? transcript : "",
-            proposal: functionCall?.proposal,
+            proposal: timedOut ? undefined : functionCall?.proposal,
           }),
         };
         log("advanceTurn: POST", API.interviewVoiceAnswer, { sequence, trigger });
@@ -577,32 +602,40 @@ export function useVoiceAgent(): UseVoiceAgentReturn {
         );
 
         if (done || !nextQuestion) {
-          clearClockTicker();
+          const closeSilently = hybridVoice && (timedOut || hybridDeadlineReached());
+          if (!hybridVoice || closeSilently) clearClockTicker();
           currentSequenceRef.current = 0;
-          micRef.current?.stop();
           logVoiceEvent("INTERVIEW_FINISHED", "backend", {
             interviewId: interviewIdRef.current,
             sequence,
           });
-          log("advanceTurn: INTERVIEW COMPLETE â€” thanking candidate");
-          transition("THANK_CANDIDATE", "final question answered");
-          expectedAgentSpeechRef.current += 1;
-          expectedAgentSpeechTextsRef.current.push(
-            "Thank you for completing today's interview."
-          );
-          expectedAgentSpeechKindsRef.current.push("other");
-          store.getState().appendTurn(
-            "ai",
-            "Thank you for completing today's interview."
-          );
-          connRef.current?.sendInjectAgentMessage({
-            type: "InjectAgentMessage",
-            message: "Thank you for completing today's interview.",
-            behavior: "queue",
-          });
+          if (closeSilently) {
+            cutOffVoice();
+          } else {
+            micRef.current?.stop();
+            log("advanceTurn: INTERVIEW COMPLETE â€” thanking candidate");
+            transition("THANK_CANDIDATE", "final question answered");
+            expectedAgentSpeechRef.current += 1;
+            expectedAgentSpeechTextsRef.current.push("Thank you for completing today's interview.");
+            expectedAgentSpeechKindsRef.current.push("other");
+            store.getState().appendTurn("ai", "Thank you for completing today's interview.");
+            connRef.current?.sendInjectAgentMessage({
+              type: "InjectAgentMessage",
+              message: "Thank you for completing today's interview.",
+              behavior: "queue",
+            });
+          }
           transition("WAIT_FOR_BACKEND", "evaluation continues outside voice agent");
           store.getState().setProgress(totalQuestions, totalQuestions);
         } else {
+          if (hybridVoice && hybridDeadlineReached()) {
+            cutOffVoice();
+            // The server committed the next sequence before expiry. Close it on the next clock tick.
+            currentSequenceRef.current = nextQuestion.sequence;
+            answerBufferRef.current = "";
+            turnStartRef.current = Date.now();
+            return;
+          }
           if (hybridVoice) {
             const slot = nextSlot ?? null;
             hybridVoiceRef.current = { ...hybridVoice, nextSlot: slot, stage };
@@ -656,27 +689,32 @@ export function useVoiceAgent(): UseVoiceAgentReturn {
         advancingRef.current = false;
       }
     },
-    [clearClockTicker, clearTurnTimers, failVoiceAgent, injectQuestion, store, transition]
+    [clearClockTicker, clearTurnTimers, cutOffVoice, failVoiceAgent, hybridDeadlineReached, injectQuestion, store, transition]
   );
 
   const syncVoiceClock = useCallback((clock: VoiceSessionClock) => {
     const remainingMs = voiceClockRemainingMs(clock);
     const receivedAt = performance.now();
+    const deadline = Math.min(hybridDeadlineRef.current ?? Infinity, receivedAt + remainingMs);
+    hybridDeadlineRef.current = deadline;
     const tick = () => {
-      const timeLeft = remainingMs - (performance.now() - receivedAt);
+      const timeLeft = deadline - performance.now();
       const { state, setClockRemainingSeconds } = store.getState();
       setClockRemainingSeconds(Math.max(0, Math.ceil(timeLeft / 1000)));
+      if (timeLeft <= 0) cutOffVoice();
       if (currentSequenceRef.current <= 0 || state === "ERROR" || finishedRef.current) return;
       const answering = userHasSpokenRef.current || state === "USER_STARTED_SPEAKING" || state === "USER_ANSWERING";
-      if (timeLeft <= -HYBRID_ANSWER_GRACE_MS || (timeLeft <= HYBRID_CLOSING_MS && !answering)) {
+      if (!advancingRef.current && (timeLeft <= 0 || (timeLeft <= HYBRID_CLOSING_MS && !answering))) {
         void advanceTurn("time_limit");
       }
     };
     clearClockTicker();
     tick();
     clockTickerRef.current = setInterval(tick, 1000);
-    return remainingMs;
-  }, [advanceTurn, clearClockTicker, store]);
+    const delay = deadline - performance.now();
+    if (delay > 0) deadlineTimerRef.current = setTimeout(tick, Math.ceil(delay));
+    return delay;
+  }, [advanceTurn, clearClockTicker, cutOffVoice, store]);
 
   /** Whether it is safe to advance to the next question right now. */
   const canAdvanceNow = useCallback((): boolean => {
@@ -1170,14 +1208,18 @@ export function useVoiceAgent(): UseVoiceAgentReturn {
         return { ok: true };
       }
 
-      if (interview.hybridVoice && interview.voiceClock && syncVoiceClock(interview.voiceClock) <= HYBRID_CLOSING_MS) {
+      function settlePendingAtTimeLimit() {
         const pending = questionsRef.current[useInterviewStore.getState().currentIndex];
-        if (pending) {
-          currentSequenceRef.current = pending.sequence;
-          turnStartRef.current = Date.now();
-          void advanceTurn("time_limit");
-          return { ok: true };
-        }
+        if (!pending) return false;
+        currentSequenceRef.current = pending.sequence;
+        turnStartRef.current = Date.now();
+        void advanceTurn("time_limit");
+        return true;
+      }
+
+      if (interview.hybridVoice && interview.voiceClock &&
+          syncVoiceClock(interview.voiceClock) <= HYBRID_CLOSING_MS && settlePendingAtTimeLimit()) {
+        return { ok: true };
       }
 
       transition("CONNECTING", "starting voice session");
@@ -1197,6 +1239,7 @@ export function useVoiceAgent(): UseVoiceAgentReturn {
           log("start: aborted because stop() was called during token fetch");
           return { ok: false, error: "Aborted" };
         }
+        if (hybridDeadlineReached() && settlePendingAtTimeLimit()) return { ok: true };
 
         if (!res.ok || !json.success || !json.data?.token) {
           throw new Error(json.message || "Could not obtain a Deepgram token");
@@ -1204,6 +1247,7 @@ export function useVoiceAgent(): UseVoiceAgentReturn {
         token = json.data.token;
         log("start: token obtained");
       } catch (err) {
+        if (!finishedRef.current && hybridDeadlineReached() && settlePendingAtTimeLimit()) return { ok: true };
         const message =
           err instanceof Error ? err.message : "Token request failed";
         warn("start: token error =", message);
@@ -1220,7 +1264,7 @@ export function useVoiceAgent(): UseVoiceAgentReturn {
       let clockReported = false;
 
       function reportVoiceReady() {
-        if (!interview.clockEnabled || clockReported || finishedRef.current || connRef.current !== conn) return;
+        if (!interview.clockEnabled || clockReported || finishedRef.current || hybridDeadlineReached() || connRef.current !== conn) return;
         if (!settingsApplied || !microphoneStarted || player.suspended || micRef.current?.suspended) return;
 
         clockReported = true;
@@ -1247,7 +1291,7 @@ export function useVoiceAgent(): UseVoiceAgentReturn {
       }
 
       function handleConnectionLoss() {
-        if (connRef.current !== conn || finishedRef.current) return;
+        if (connRef.current !== conn || finishedRef.current || voiceCutOffRef.current || hybridDeadlineReached()) return;
         const state = store.getState().state;
         cleanup();
         if (state !== "THANK_CANDIDATE" && state !== "WAIT_FOR_BACKEND" && state !== "EVALUATING" && state !== "REPORT_READY") {
@@ -1257,7 +1301,7 @@ export function useVoiceAgent(): UseVoiceAgentReturn {
 
       const conn = new AgentConnection({
         onMessage: (message) => {
-          if (connRef.current !== conn || finishedRef.current) return;
+          if (connRef.current !== conn || finishedRef.current || voiceCutOffRef.current || hybridDeadlineReached()) return;
           if (message.type === "SettingsApplied") {
             settingsApplied = true;
             reportVoiceReady();
@@ -1265,7 +1309,7 @@ export function useVoiceAgent(): UseVoiceAgentReturn {
           handleMessage(message);
         },
         onAudio: (chunk) => {
-          if (connRef.current === conn && !finishedRef.current && currentAgentSpeechAllowedRef.current) {
+          if (connRef.current === conn && !finishedRef.current && !voiceCutOffRef.current && !hybridDeadlineReached() && currentAgentSpeechAllowedRef.current) {
             player.enqueue(chunk);
           }
         },
@@ -1279,9 +1323,11 @@ export function useVoiceAgent(): UseVoiceAgentReturn {
         log("start: connecting WebSocket...");
         await conn.connect(token);
         if (connRef.current !== conn || finishedRef.current) return { ok: false, error: "Aborted" };
+        if (hybridDeadlineReached() && settlePendingAtTimeLimit()) return { ok: true };
         log("start: WebSocket connected");
       } catch (err) {
         if (connRef.current !== conn || finishedRef.current) return { ok: false, error: "Aborted" };
+        if (hybridDeadlineReached() && settlePendingAtTimeLimit()) return { ok: true };
         const message =
           err instanceof Error ? err.message : "Connection failed";
         warn("start: WebSocket error =", message);
@@ -1315,7 +1361,7 @@ export function useVoiceAgent(): UseVoiceAgentReturn {
 
       // 4. Keepalive to preserve the long session.
       keepAliveRef.current = setInterval(() => {
-        conn.sendKeepAlive();
+        if (!hybridDeadlineReached()) conn.sendKeepAlive();
       }, AGENT_KEEPALIVE_MS);
 
       // 5. Start streaming the mic.
@@ -1323,7 +1369,9 @@ export function useVoiceAgent(): UseVoiceAgentReturn {
         log("start: requesting microphone...");
         const mic = new MicRecorder({
           targetSampleRate: AGENT_INPUT_SAMPLE_RATE,
-          onChunk: (chunk) => conn.sendMedia(chunk),
+          onChunk: (chunk) => {
+            if (connRef.current === conn && !voiceCutOffRef.current && !hybridDeadlineReached()) conn.sendMedia(chunk);
+          },
           onStateChange: handleAudioStateChange,
         });
         micRef.current = mic;
@@ -1332,11 +1380,16 @@ export function useVoiceAgent(): UseVoiceAgentReturn {
           mic.stop();
           return { ok: false, error: "Aborted" };
         }
+        if (hybridDeadlineReached()) {
+          mic.stop();
+          if (settlePendingAtTimeLimit()) return { ok: true };
+        }
         microphoneStarted = true;
         handleAudioStateChange();
         log("start: microphone active", mic.suspended ? "(paused by the browser until the page is clicked)" : "");
       } catch (err) {
         if (connRef.current !== conn || finishedRef.current) return { ok: false, error: "Aborted" };
+        if (hybridDeadlineReached() && settlePendingAtTimeLimit()) return { ok: true };
         const name = err instanceof DOMException ? err.name : "";
         const message =
           name === "NotAllowedError" || name === "SecurityError"
@@ -1352,7 +1405,7 @@ export function useVoiceAgent(): UseVoiceAgentReturn {
 
       return { ok: true };
     },
-    [advanceTurn, cleanup, failVoiceAgent, handleMessage, refreshAudioBlocked, resumeAudio, store, syncVoiceClock, transition]
+    [advanceTurn, cleanup, failVoiceAgent, handleMessage, hybridDeadlineReached, refreshAudioBlocked, resumeAudio, store, syncVoiceClock, transition]
   );
 
   return { start, stop, audioBlocked, resumeAudio };

@@ -92,7 +92,8 @@ it.runIf(process.env.RUN_LOCAL_HYBRID_VOICE_TEST === "true")(
       expect(fallback.status).toBe(200);
       expect((await fallback.json()).data.nextQuestion.displayQuestion).toBe(fixture.voicePlan.slots[1].backup.text);
 
-      await prisma.interview.update({ where: { id: interview.id }, data: { voiceDeadlineAt: new Date(Date.now() - 1000) } });
+      const deadline = new Date(Date.now() - 1000);
+      await prisma.interview.update({ where: { id: interview.id }, data: { voiceDeadlineAt: deadline } });
       const late = await commitAnswer(answerRequest({ ...first, clientId: "tab-b", sequence: 3, durationSec: 0 }));
       expect(late.status).toBe(200);
       expect((await late.json()).data).toMatchObject({ done: true, nextQuestion: null });
@@ -106,9 +107,9 @@ it.runIf(process.env.RUN_LOCAL_HYBRID_VOICE_TEST === "true")(
       expect(persisted.answer?.answers).toMatchObject({ answers: [
         { sequence: 1, status: "answered", transcript: first.transcript },
         { sequence: 2, status: "skipped", transcript: "" },
-        { sequence: 3, status: "answered" },
+        { sequence: 3, status: "time_limit", transcript: "" },
       ] });
-      expect(persisted.status).toBe("COMPLETED");
+      expect(persisted).toMatchObject({ status: "COMPLETED", endedAt: deadline });
       expect(await prisma.reportGenerationJob.count({ where: { interviewId: interview.id } })).toBe(1);
       expect((await cancelFrom("tab-b")).status).toBe(200);
       const replay = await commitAnswer(answerRequest({ ...first, clientId: "tab-b", sequence: 3 }));
@@ -175,8 +176,8 @@ it.runIf(process.env.RUN_LOCAL_HYBRID_VOICE_TEST === "true")(
           voiceStartedAt: new Date(Date.now() - 920_000), voiceDeadlineAt: new Date(Date.now() - 20_000),
         },
       });
-      const pastGrace = await commitAnswer(answerRequest({ ...first, interviewId: tooLate.id, durationSec: 0 }));
-      expect((await pastGrace.json()).data).toMatchObject({ done: true, nextQuestion: null });
+      const pastDeadline = await commitAnswer(answerRequest({ ...first, interviewId: tooLate.id, durationSec: 0 }));
+      expect((await pastDeadline.json()).data).toMatchObject({ done: true, nextQuestion: null });
       const expiredRecord = await prisma.interview.findUniqueOrThrow({ where: { id: tooLate.id }, include: { answer: true } });
       expect(expiredRecord.startedAt).toBeNull();
       expect(expiredRecord.answer?.answers).toMatchObject({ answers: [{ sequence: 1, status: "time_limit", transcript: "" }] });

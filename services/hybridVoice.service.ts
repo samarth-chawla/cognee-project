@@ -15,7 +15,7 @@ import {
   type HybridVoicePlan,
   type HybridVoiceStage,
 } from "../lib/interview/hybrid-voice";
-import { HYBRID_ANSWER_GRACE_MS, HYBRID_ASSESSED_MIN_MS, HYBRID_CLOSING_MS } from "../lib/interview/voice-clock";
+import { HYBRID_ASSESSED_MIN_MS, HYBRID_CLOSING_MS } from "../lib/interview/voice-clock";
 import { pendingVoiceQuestionIndex } from "../lib/interview/voice-progress";
 import type { AdvanceTurnResult } from "./voiceInterview.service";
 
@@ -93,7 +93,7 @@ export async function commitHybridVoiceTurn(input: HybridTurnInput): Promise<Hyb
 
     const remainingMs = interview.voiceDeadlineAt.getTime() - Date.now();
     if (input.answerStatus === "time_limit" && remainingMs > HYBRID_CLOSING_MS) return { status: "conflict" };
-    const answerStatus = remainingMs <= -HYBRID_ANSWER_GRACE_MS ? "time_limit" : input.answerStatus;
+    const answerStatus = remainingMs <= 0 ? "time_limit" : input.answerStatus;
     const transcript = answerStatus === "answered" ? input.transcript : "";
     const answer = { sequence: input.sequence, status: answerStatus, transcript };
 
@@ -112,7 +112,10 @@ export async function commitHybridVoiceTurn(input: HybridTurnInput): Promise<Hyb
         data: { questions: { ...interview.questions, questions: [...rawQuestions, nextQuestion] } },
       });
     } else {
-      await closeLockedInterview(tx, { id: input.interviewId, userId: input.userId, status: interview.status, endedAt: interview.endedAt });
+      await closeLockedInterview(tx, {
+        id: input.interviewId, userId: input.userId, status: interview.status,
+        endedAt: interview.endedAt, voiceDeadlineAt: interview.voiceDeadlineAt,
+      });
     }
 
     return { status: "ok", saved: true, turn: turnSnapshot(plan, pendingIndex + 1, nextQuestion ?? null) };

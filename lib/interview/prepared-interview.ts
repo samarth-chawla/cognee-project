@@ -56,6 +56,7 @@ const batchSchema = z.object({
     expectedDiscussion: z.string().trim().min(1).max(300).nullable(),
     referenceId: z.string().nullable(),
   }).strict()).min(2).max(20),
+  conversationPrompt: z.unknown().optional(),
 }).strict();
 
 export function prepareHybridEnvelope(setup: PreparationSetup, evidence: PreparationEvidence[], data: unknown) {
@@ -79,6 +80,9 @@ export function prepareHybridEnvelope(setup: PreparationSetup, evidence: Prepara
   const opening = questions[0]?.question;
   if (!opening || questions.some((item) => item === null)) return null;
 
+  const conversation = hybridQuestionText.safeParse(parsed.data.conversationPrompt);
+  const conversationPrompt = conversation.success && !keys.has(questionKey(conversation.data)) &&
+    allowsQuestionInSlot(conversation.data, "conversation") ? conversation.data : null;
   const envelope = {
     questions: [{
       sequence: slots[0].sequence,
@@ -97,6 +101,7 @@ export function prepareHybridEnvelope(setup: PreparationSetup, evidence: Prepara
       organizationProfile: setup.strategy.organizationProfile,
       experienceBand: setup.strategy.experience.band,
       durationSeconds: setup.durationSeconds,
+      ...(conversationPrompt && { conversationPrompt }),
       slots: questions.slice(1).flatMap((item) => item ? [{
         category: item.question.category,
         difficulty: item.question.difficulty,
